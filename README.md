@@ -1,8 +1,7 @@
 # Ariom
 
-A GPL-3.0 fork of [ReVIctory](https://github.com/ReTerryDavis/ReVIctory), descended from [VIctory](https://github.com/Marvisak/VIctory). Ariom is a compatibility layer that
-runs an Xbox Series title natively on Windows from files you supply yourself. This
-fork primarily targets AMD RDNA 4 (Radeon RX 9070 XT) and aims for a **steady 30+ fps**
+Ariom runs an Xbox Series title natively on Windows using game files you supply.
+It primarily targets AMD RDNA 4 (Radeon RX 9070 XT) and aims for a **steady 30+ fps**
 and a correct picture, with **work-in-progress NVIDIA RTX (Wave32) support** enabled
 automatically when an NVIDIA GPU is detected.
 
@@ -106,7 +105,7 @@ skipping just the startup intro with `-SkipIntro`).
 1. **Get the code.**
 
    ```powershell
-   git clone https://github.com/ReTerryDavis/ReVIctory Ariom
+   git clone https://github.com/saifzetoney-ui/Ariom.git
    cd Ariom
    copy victory.example.toml victory.toml
    ```
@@ -494,6 +493,8 @@ offline, DirectStorage, audio) and translates its graphics:
 | [docs/asset-policy.md](docs/asset-policy.md) | What may and may not be in the repository |
 
 ## Credits
+
+Ariom is based on [ReVIctory](https://github.com/ReTerryDavis/ReVIctory), which descends from [VIctory](https://github.com/Marvisak/VIctory).
 
 This is a tree of other people's work with more on top. The history is kept, and
 commits taken from elsewhere name the commit and its author.
