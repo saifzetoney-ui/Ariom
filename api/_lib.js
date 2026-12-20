@@ -1,10 +1,10 @@
 const DEFAULT_OPENAI_BASE_URL = 'https://codex-everywhere.com/v1';
-const DEFAULT_OPENAI_MODEL = 'gpt-6.3-astra';
+const DEFAULT_OPENAI_MODEL = 'gpt-6-luna';
 const DEFAULT_GEMINI_MODEL = 'gemini-4-helium';
 
 export const OPENAI_MODELS = [
-  'gpt-6.3-astra',
   'gpt-6-luna',
+  'gpt-6.3-astra',
   'gpt-6.2-sol',
   'gpt-6.2-astra',
   'gpt-6.1-terra',

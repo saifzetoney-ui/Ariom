@@ -28,12 +28,12 @@ ROOT_DIR = Path(__file__).resolve().parent
 ENV_PATH = ROOT_DIR / ".env"
 
 DEFAULT_GEMINI_MODEL = "gemini-4-helium"
-DEFAULT_OPENAI_MODEL = "gpt-6.3-astra"
+DEFAULT_OPENAI_MODEL = "gpt-6-luna"
 DEFAULT_OPENAI_BASE_URL = "https://codex-everywhere.com/v1"
 
 OPENAI_MODELS = [
-    "gpt-6.3-astra",
     "gpt-6-luna",
+    "gpt-6.3-astra",
     "gpt-6.2-sol",
     "gpt-6.2-astra",
     "gpt-6.1-terra",

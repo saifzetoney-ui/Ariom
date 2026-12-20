@@ -61,7 +61,7 @@
   let lastResult = null;
   let history = loadHistory();
   let apiConfigured = false;
-  let apiModel = 'gpt-6.3-astra';
+  let apiModel = 'gpt-6-luna';
   let apiProvider = 'openai';
   let activeRequestId = 0;
 
