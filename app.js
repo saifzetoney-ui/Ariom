@@ -1,0 +1,1443 @@
+(() => {
+  const PLATFORMS = {
+    tiktok: { label: 'TikTok', minWords: 6, maxWords: 15, hardMax: 24, wps: 2.6, foldChars: 110 },
+    reels: { label: 'Reels', minWords: 6, maxWords: 16, hardMax: 25, wps: 2.5, foldChars: 120 },
+    shorts: { label: 'Shorts', minWords: 5, maxWords: 14, hardMax: 22, wps: 2.7, foldChars: 100 },
+    x: { label: 'X / Thread', minWords: 8, maxWords: 22, hardMax: 34, wps: 3.4, foldChars: 180 },
+    linkedin: { label: 'LinkedIn', minWords: 9, maxWords: 24, hardMax: 36, wps: 3.2, foldChars: 140 },
+  };
+
+  const WEAK_INTROS = [
+    /\bhey guys\b/gi,
+    /\bhey everyone\b/gi,
+    /\bwhat's up\b/gi,
+    /\bwhats up\b/gi,
+    /\bwelcome back\b/gi,
+    /\bin this video\b/gi,
+    /\btoday i('m| am) going to\b/gi,
+    /\btoday i want to\b/gi,
+    /\bi wanted to talk about\b/gi,
+    /\bso basically\b/gi,
+    /\bjust wanted to\b/gi,
+    /\blet me tell you\b/gi,
+    /\bdon't forget to\b/gi,
+    /\bmake sure to\b/gi,
+    /\bsome cool tips\b/gi,
+    /\bquick tip\b/gi,
+  ];
+
+  const FILLER_WORDS = [
+    'basically', 'actually', 'literally', 'kind of', 'sort of', 'maybe',
+    'perhaps', 'just', 'really', 'very', 'stuff', 'things', 'nice', 'cool',
+  ];
+
+  const CURIOSITY_PATTERNS = [
+    /\bnobody\b/i, /\bno one\b/i, /\bsecret\b/i, /\bhidden\b/i, /\bwhy\b/i,
+    /\bhow\b/i, /\buntil\b/i, /\binstead\b/i, /\bactually\b/i, /\btruth\b/i,
+    /\breason\b/i, /\bhere's\b/i, /\bheres\b/i, /\bthis is why\b/i,
+    /\bturns out\b/i, /\bstopped\b/i, /\bwhat happens\b/i, /\bthe real\b/i,
+    /\bonly one\b/i, /\balmost every\b/i, /\bmost people\b/i,
+  ];
+
+  const STAKES_WORDS = [
+    'stop', 'never', 'mistake', 'mistakes', 'wrecked', 'ruined', 'killed',
+    'losing', 'lost', 'cost', 'free', 'doubled', 'tripled', 'banned',
+    'failed', 'quit', 'wrong', 'dead', 'scam', 'warning', 'urgent', 'fast',
+    'finally', 'brutal', 'painful', 'insane', 'wild', 'fix', 'fixes',
+    'fixing', 'break', 'broke', 'destroyed', 'saved', 'waste', 'wasting',
+    'viral', 'works', 'worked', 'changed', 'steal', 'replace',
+  ];
+
+  const CONTRAST_WORDS = ['but', 'instead', 'yet', 'except', 'until', 'without', 'however', 'never'];
+  const SECOND_PERSON = /\b(you|your|you're|youre|you'll|youll|yourself|don't|stop|try|watch|steal|avoid)\b/gi;
+  const FIRST_PERSON = /\b(i|i'm|im|my|me|mine|we|our)\b/gi;
+  const NUMBER_REGEX = /(\$\s?\d[\d,.]*[kKmMbB]?|\d[\d,.]*\s?(%|x|hrs?|hours?|mins?|minutes?|secs?|seconds?|days?|weeks?|months?|years?|steps?|ways?|tips?|rules?|settings?|mistakes?|apps?|tools?|dollars?)|\b\d[\d,.]*[kKmMbB]?\b)/gi;
+
+  const STORAGE_KEY = 'hookbench_history_v1';
+  const MODEL_STORAGE_KEY = 'hookbench_model_v1';
+  const RING_CIRCUMFERENCE = 2 * Math.PI * 50;
+
+  let currentPlatform = 'tiktok';
+  let lastResult = null;
+  let history = loadHistory();
+  let apiConfigured = false;
+  let apiModel = 'gpt-6.3-astra';
+  let apiProvider = 'openai';
+  let activeRequestId = 0;
+
+  // DOM refs
+  const modelSelect = document.getElementById('modelSelect');
+  const apiStatusPill = document.getElementById('apiStatusPill');
+  const resultsCard = document.querySelector('.results-card');
+  const hookInput = document.getElementById('hookInput');
+  const wordCountEl = document.getElementById('wordCount');
+  const charCountEl = document.getElementById('charCount');
+  const readTimeEl = document.getElementById('readTime');
+  const windowBadgeEl = document.getElementById('windowBadge');
+  const analyzeBtn = document.getElementById('analyzeBtn');
+  const liveToggle = document.getElementById('liveToggle');
+  const emptyState = document.getElementById('emptyState');
+  const resultsBody = document.getElementById('resultsBody');
+  const ringProgress = document.getElementById('ringProgress');
+  const totalScoreEl = document.getElementById('totalScore');
+  const gradeBadgeEl = document.getElementById('gradeBadge');
+  const verdictLabelEl = document.getElementById('verdictLabel');
+  const sourceBadgeEl = document.getElementById('sourceBadge');
+  const apiNoticeEl = document.getElementById('apiNotice');
+  const platformTagEl = document.getElementById('platformTag');
+  const verdictSummaryEl = document.getElementById('verdictSummary');
+  const annotatedTextEl = document.getElementById('annotatedText');
+  const metricsGridEl = document.getElementById('metricsGrid');
+  const signalsListEl = document.getElementById('signalsList');
+  const rewritesListEl = document.getElementById('rewritesList');
+  const copyHookBtn = document.getElementById('copyHookBtn');
+  const saveSnapshotBtn = document.getElementById('saveSnapshotBtn');
+  const clearHistoryBtn = document.getElementById('clearHistoryBtn');
+  const historyListEl = document.getElementById('historyList');
+  const historyCountEl = document.getElementById('historyCount');
+  const toastEl = document.getElementById('toast');
+
+  function escapeHtml(str) {
+    return str
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function clamp(val, min = 0, max = 100) {
+    return Math.max(min, Math.min(max, Math.round(val)));
+  }
+
+  function getWords(text) {
+    const cleaned = text.trim();
+    if (!cleaned) return [];
+    return cleaned.split(/\s+/).filter(Boolean);
+  }
+
+  function countMatches(text, regex) {
+    const flags = regex.flags.includes('g') ? regex.flags : regex.flags + 'g';
+    const m = text.match(new RegExp(regex.source, flags));
+    return m ? m.length : 0;
+  }
+
+  function colorForScore(score) {
+    if (score >= 78) return 'var(--good)';
+    if (score >= 55) return 'var(--warn)';
+    return 'var(--bad)';
+  }
+
+  function scoreToGrade(score) {
+    if (score >= 90) return { grade: 'S', label: 'Scroll-Stopper' };
+    if (score >= 78) return { grade: 'A', label: 'Strong Hook' };
+    if (score >= 65) return { grade: 'B', label: 'Solid Opener' };
+    if (score >= 50) return { grade: 'C', label: 'Needs Tension' };
+    return { grade: 'D', label: 'Too Soft / Slow' };
+  }
+
+  function updateEditorStats() {
+    const text = hookInput.value;
+    const words = getWords(text);
+    const wc = words.length;
+    const cc = text.length;
+    const p = PLATFORMS[currentPlatform];
+    const spokenSec = wc / p.wps;
+
+    wordCountEl.textContent = `${wc} ${wc === 1 ? 'word' : 'words'}`;
+    charCountEl.textContent = `${cc} / 400 chars`;
+    readTimeEl.textContent = `${spokenSec.toFixed(1)}s ${currentPlatform === 'x' || currentPlatform === 'linkedin' ? 'read' : 'spoken'}`;
+
+    windowBadgeEl.textContent = `Ideal: ${p.minWords}–${p.maxWords} words`;
+    windowBadgeEl.classList.remove('good', 'warn');
+    if (wc >= p.minWords && wc <= p.maxWords) {
+      windowBadgeEl.classList.add('good');
+    } else if (wc > 0) {
+      windowBadgeEl.classList.add('warn');
+    }
+  }
+
+  function scoreHook(rawText, platformKey) {
+    const text = rawText.trim();
+    const p = PLATFORMS[platformKey];
+    const words = getWords(text);
+    const wc = words.length;
+    const lower = text.toLowerCase();
+    const signals = [];
+
+    // 1. Curiosity Gap
+    let curiosity = 28;
+    let curiosityHits = 0;
+    for (const pat of CURIOSITY_PATTERNS) {
+      if (pat.test(text)) curiosityHits++;
+    }
+    curiosity += Math.min(curiosityHits * 16, 44);
+    const hasQuestion = /\?/.test(text);
+    const hasDashOrColon = /—|--|:|\.\.\./.test(text);
+    const hasContrast = CONTRAST_WORDS.some((w) => new RegExp(`\\b${w}\\b`, 'i').test(text));
+    if (hasQuestion) {
+      curiosity += 12;
+      signals.push({ kind: 'good', text: 'Uses a direct question to open a mental loop.' });
+    }
+    if (hasDashOrColon) curiosity += 10;
+    if (hasContrast) {
+      curiosity += 14;
+      signals.push({ kind: 'good', text: 'Includes a contrast pivot that creates tension.' });
+    }
+    if (curiosityHits === 0 && !hasQuestion && !hasContrast) {
+      signals.push({ kind: 'warn', text: 'Low curiosity gap — try withholding the payoff or adding contrast ("instead of", "why", "nobody").' });
+    }
+    curiosity = clamp(curiosity);
+
+    // 2. Clarity & Punch
+    let clarity = 86;
+    let weakIntroCount = 0;
+    for (const rx of WEAK_INTROS) {
+      if (rx.test(text)) weakIntroCount++;
+      rx.lastIndex = 0;
+    }
+    if (weakIntroCount > 0) {
+      clarity -= Math.min(weakIntroCount * 24, 48);
+      signals.push({ kind: 'bad', text: 'Slow throat-clearing intro detected — cut the greeting and start at the punchline.' });
+    }
+
+    let fillerHits = 0;
+    for (const f of FILLER_WORDS) {
+      const rx = new RegExp(`\\b${f.replace(/\s+/g, '\\s+')}\\b`, 'i');
+      if (rx.test(lower)) fillerHits++;
+    }
+    if (fillerHits > 0) {
+      clarity -= Math.min(fillerHits * 6, 18);
+      if (fillerHits >= 2) {
+        signals.push({ kind: 'warn', text: `Contains ${fillerHits} softener/filler words that dull the opening punch.` });
+      }
+    }
+
+    const avgWordLen = wc > 0 ? words.reduce((a, w) => a + w.replace(/[^a-zA-Z0-9]/g, '').length, 0) / wc : 0;
+    if (avgWordLen > 6.4) {
+      clarity -= 12;
+      signals.push({ kind: 'warn', text: 'Words run a bit long/heavy — swap in shorter, spoken words.' });
+    } else if (wc >= 5 && avgWordLen <= 5.2 && weakIntroCount === 0) {
+      clarity += 8;
+      signals.push({ kind: 'good', text: 'Crisp, scannable vocabulary that reads fast.' });
+    }
+
+    if (wc >= 6 && text.split(/[.!?—]/).filter((s) => s.trim().length > 0).length >= 2) {
+      clarity += 6;
+    }
+    clarity = clamp(clarity);
+
+    // 3. Specificity & Proof
+    const numberMatches = text.match(NUMBER_REGEX) || [];
+    let specificity = 26;
+    if (numberMatches.length > 0) {
+      specificity += Math.min(28 + numberMatches.length * 16, 62);
+      signals.push({ kind: 'good', text: `Anchored with concrete specificity (${numberMatches.slice(0, 2).join(', ')}).` });
+    } else {
+      signals.push({ kind: 'warn', text: 'No numbers, timeframes, or dollar stakes — concrete details boost credibility fast.' });
+    }
+    if (/\$|€|£|%|\bdays?\b|\bhours?\b|\bweeks?\b|\bminutes?\b|\bseconds?\b|\bmonths?\b|\byears?\b/i.test(text)) {
+      specificity += 14;
+    }
+    specificity = clamp(specificity);
+
+    // 4. Emotional Trigger / Stakes
+    let stakes = 26;
+    const foundStakes = STAKES_WORDS.filter((w) => new RegExp(`\\b${w}\\b`, 'i').test(lower));
+    if (foundStakes.length > 0) {
+      stakes += Math.min(foundStakes.length * 18, 62);
+      signals.push({ kind: 'good', text: `Strong emotional/stakes trigger (${foundStakes.slice(0, 3).join(', ')}).` });
+    } else {
+      signals.push({ kind: 'warn', text: 'Low emotional charge — add what the viewer loses, avoids, or gains.' });
+    }
+    if (/!/.test(text) && foundStakes.length > 0) stakes += 6;
+    stakes = clamp(stakes);
+
+    // 5. Scroll-Stop Pacing
+    let pacing = 95;
+    if (wc < p.minWords) {
+      const diff = p.minWords - wc;
+      pacing = 90 - diff * 11;
+      signals.push({ kind: 'warn', text: `A little short for ${p.label} (${wc} words). Ideal window is ${p.minWords}–${p.maxWords} words.` });
+    } else if (wc <= p.maxWords) {
+      pacing = 96;
+      signals.push({ kind: 'good', text: `Hits the ${p.label} sweet spot (${wc} words, ~${(wc / p.wps).toFixed(1)}s).` });
+    } else if (wc <= p.hardMax) {
+      const over = wc - p.maxWords;
+      pacing = 90 - over * 4.5;
+      signals.push({ kind: 'warn', text: `Slightly long for ${p.label} (${wc} words). Trim ${over} words to hold attention.` });
+    } else {
+      const over = wc - p.hardMax;
+      pacing = 48 - over * 3.2;
+      signals.push({ kind: 'bad', text: `Too long for a ${p.label} hook (${wc} words). Viewers may scroll before the point lands.` });
+    }
+    if (text.length > p.foldChars && (platformKey === 'linkedin' || platformKey === 'x')) {
+      pacing -= 8;
+    }
+    pacing = clamp(pacing);
+
+    // 6. Audience Directness
+    const youHits = countMatches(text, SECOND_PERSON);
+    const iHits = countMatches(text, FIRST_PERSON);
+    let directness = 48;
+    if (youHits >= 1) {
+      directness += 30 + Math.min((youHits - 1) * 10, 14);
+      signals.push({ kind: 'good', text: 'Speaks directly to the viewer ("you" / imperative framing).' });
+    } else if (iHits >= 2 && youHits === 0) {
+      directness -= 18;
+      signals.push({ kind: 'warn', text: 'Leans heavily on "I / my" without connecting back to the viewer.' });
+    }
+    if (/^(stop|don't|never|try|watch|steal|avoid|quit|read)\b/i.test(text)) {
+      directness += 14;
+    }
+    directness = clamp(directness);
+
+    // Weighted overall score
+    const weighted =
+      curiosity * 0.22 +
+      clarity * 0.20 +
+      specificity * 0.16 +
+      stakes * 0.16 +
+      pacing * 0.14 +
+      directness * 0.12;
+
+    const total = clamp(weighted);
+    const { grade, label } = scoreToGrade(total);
+
+    let summary = '';
+    if (total >= 85) {
+      summary = `Tight, high-tension opener built for ${p.label}. Ship it as-is or A/B test one alternate angle below.`;
+    } else if (total >= 72) {
+      summary = `Strong foundation for ${p.label}. Tighten one weak signal below to push it into scroll-stopper territory.`;
+    } else if (total >= 55) {
+      summary = `Decent idea, but it risks losing attention early on ${p.label}. Add concrete stakes or cut soft words.`;
+    } else {
+      summary = `Too slow or vague to stop the scroll on ${p.label}. Open straight on the payoff, mistake, or number.`;
+    }
+
+    const metrics = [
+      { key: 'Curiosity Gap', score: curiosity, note: curiosity >= 70 ? 'Opens a clear loop' : 'Add contrast or a withheld payoff' },
+      { key: 'Clarity & Punch', score: clarity, note: clarity >= 70 ? 'Clean, direct phrasing' : 'Cut throat-clearing & filler' },
+      { key: 'Specificity', score: specificity, note: specificity >= 70 ? 'Grounded in numbers/time' : 'Add a figure, timeframe, or count' },
+      { key: 'Stakes & Emotion', score: stakes, note: stakes >= 70 ? 'Strong tension words' : 'Raise what is won or lost' },
+      { key: 'Scroll Pacing', score: pacing, note: `${wc}w / ideal ${p.minWords}–${p.maxWords}w` },
+      { key: 'Directness', score: directness, note: youHits > 0 ? 'Viewer-focused framing' : 'Pull "you" into the first line' },
+    ];
+
+    const rewrites = generateRewrites(text);
+
+    return {
+      text,
+      platform: platformKey,
+      total,
+      grade,
+      label,
+      summary,
+      metrics,
+      signals: signals.slice(0, 6),
+      rewrites,
+      wc,
+    };
+  }
+
+  function extractTopicCore(text) {
+    let core = text.trim();
+    core = core
+      .replace(/^(hey guys|hey everyone|what's up|whats up|welcome back( to my channel)?|in this video|today i('m| am) going to (show you|talk about)|today i want to (show you|talk about)|so basically)[,.\s]*/i, '')
+      .replace(/\b(some cool tips about|tips about|how to)\b/gi, '')
+      .replace(/[.!?]+$/g, '')
+      .trim();
+    const words = getWords(core);
+    if (words.length > 9) {
+      core = words.slice(0, 9).join(' ');
+    }
+    return core || 'this';
+  }
+
+  function generateRewrites(text) {
+    const core = extractTopicCore(text);
+    const shortCore = core.length > 68 ? core.slice(0, 65).trim() : core;
+    const lowerCore = shortCore.charAt(0).toLowerCase() + shortCore.slice(1);
+
+    return [
+      {
+        angle: 'Contrarian Flip',
+        text: `Stop doing what everyone tells you about ${lowerCore}—it's quietly costing you results.`,
+      },
+      {
+        angle: 'Number + Proof',
+        text: `I tested ${lowerCore} for 14 days so you don't have to. Only 1 change actually moved the needle.`,
+      },
+      {
+        angle: 'Curiosity Loop',
+        text: `Nobody talks about the 1 mistake almost everyone makes with ${lowerCore}—and it takes 10 seconds to fix.`,
+      },
+    ];
+  }
+
+  function buildAnnotatedHtml(rawText, aiHighlights = null) {
+    // Tokenize highlights without nesting broken HTML
+    const ranges = [];
+
+    function addRanges(regex, cls) {
+      const rx = new RegExp(regex.source, regex.flags.includes('g') ? regex.flags : regex.flags + 'g');
+      let m;
+      while ((m = rx.exec(rawText)) !== null) {
+        if (m[0].length === 0) break;
+        ranges.push({ start: m.index, end: m.index + m[0].length, cls });
+      }
+    }
+
+    if (Array.isArray(aiHighlights) && aiHighlights.length > 0) {
+      const lowerRaw = rawText.toLowerCase();
+      for (const h of aiHighlights) {
+        const phrase = String(h?.phrase || '').trim();
+        const kind = ['good', 'bad', 'num'].includes(h?.kind) ? h.kind : 'good';
+        if (!phrase) continue;
+        const idx = lowerRaw.indexOf(phrase.toLowerCase());
+        if (idx !== -1) {
+          ranges.push({ start: idx, end: idx + phrase.length, cls: `hl-${kind}` });
+        }
+      }
+    }
+
+    if (ranges.length === 0) {
+      // Fallback: local pattern highlighting
+      for (const rx of WEAK_INTROS) {
+        addRanges(rx, 'hl-bad');
+      }
+      for (const f of FILLER_WORDS) {
+        addRanges(new RegExp(`\\b${f.replace(/\s+/g, '\\s+')}\\b`, 'gi'), 'hl-bad');
+      }
+      addRanges(NUMBER_REGEX, 'hl-num');
+      const goodTokens = [...STAKES_WORDS, ...CONTRAST_WORDS, 'nobody', 'secret', 'truth', 'why', 'actually', 'only', 'mistake'];
+      const goodRx = new RegExp(`\\b(${Array.from(new Set(goodTokens)).join('|')})\\b`, 'gi');
+      addRanges(goodRx, 'hl-good');
+    }
+
+    // Keep non-overlapping ranges (earlier added = higher priority)
+    ranges.sort((a, b) => a.start - b.start || b.end - a.end);
+    const chosen = [];
+    for (const r of ranges) {
+      const overlaps = chosen.some((c) => r.start < c.end && r.end > c.start);
+      if (!overlaps) chosen.push(r);
+    }
+
+    let out = '';
+    let cursor = 0;
+    for (const r of chosen) {
+      out += escapeHtml(rawText.slice(cursor, r.start));
+      out += `<mark class="${r.cls}">${escapeHtml(rawText.slice(r.start, r.end))}</mark>`;
+      cursor = r.end;
+    }
+    out += escapeHtml(rawText.slice(cursor));
+    return out;
+  }
+
+  function renderResult(res, notice = '') {
+    lastResult = res;
+    emptyState.classList.add('hidden');
+    resultsBody.classList.remove('hidden');
+
+    const color = colorForScore(res.total);
+    const offset = RING_CIRCUMFERENCE * (1 - res.total / 100);
+    ringProgress.style.stroke = color;
+    ringProgress.style.strokeDashoffset = String(offset);
+
+    totalScoreEl.textContent = String(res.total);
+    gradeBadgeEl.textContent = res.grade;
+    gradeBadgeEl.style.color = color;
+    gradeBadgeEl.style.borderColor = color;
+    verdictLabelEl.textContent = res.label;
+    platformTagEl.textContent = PLATFORMS[res.platform].label;
+    verdictSummaryEl.textContent = res.summary;
+
+    const isAi = res.source === 'ai';
+    sourceBadgeEl.textContent = isAi ? `AI · ${res.model || apiModel}` : 'Local fallback';
+    sourceBadgeEl.classList.toggle('ai', isAi);
+    sourceBadgeEl.classList.toggle('local', !isAi);
+
+    if (notice) {
+      apiNoticeEl.textContent = notice;
+      apiNoticeEl.classList.remove('hidden');
+    } else {
+      apiNoticeEl.classList.add('hidden');
+      apiNoticeEl.textContent = '';
+    }
+
+    annotatedTextEl.innerHTML = buildAnnotatedHtml(res.text, isAi ? res.highlights : null);
+
+    metricsGridEl.innerHTML = res.metrics
+      .map((m) => {
+        const c = colorForScore(m.score);
+        return `
+          <div class="metric-item">
+            <div class="metric-top">
+              <span class="metric-name">${escapeHtml(m.key)}</span>
+              <span class="metric-score" style="color:${c}">${m.score}</span>
+            </div>
+            <div class="metric-bar">
+              <div class="metric-fill" style="width:${m.score}%;background:${c}"></div>
+            </div>
+            <div class="metric-note">${escapeHtml(m.note)}</div>
+          </div>
+        `;
+      })
+      .join('');
+
+    signalsListEl.innerHTML = res.signals
+      .map(
+        (s) => `
+          <li class="signal-item ${s.kind}">
+            <span class="signal-dot" aria-hidden="true"></span>
+            <span>${escapeHtml(s.text)}</span>
+          </li>
+        `
+      )
+      .join('');
+
+    rewritesListEl.innerHTML = res.rewrites
+      .map(
+        (rw, idx) => `
+          <button class="rewrite-card" type="button" data-rewrite-idx="${idx}">
+            <span class="rewrite-tag">${escapeHtml(rw.angle)}</span>
+            <div class="rewrite-text">${escapeHtml(rw.text)}</div>
+          </button>
+        `
+      )
+      .join('');
+
+    rewritesListEl.querySelectorAll('.rewrite-card').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const rw = res.rewrites[Number(btn.dataset.rewriteIdx)];
+        if (!rw) return;
+        hookInput.value = rw.text;
+        updateEditorStats();
+        runAnalysis();
+        showToast(`Loaded "${rw.angle}" rewrite`);
+      });
+    });
+  }
+
+  function setLoading(isLoading) {
+    analyzeBtn.disabled = isLoading;
+    const label = analyzeBtn.querySelector('span');
+    if (label) {
+      label.textContent = isLoading ? 'Analyzing...' : 'Analyze hook';
+    }
+    resultsCard.classList.toggle('loading', isLoading);
+  }
+
+  function populateModelSelect(models, defaultModel) {
+    if (!modelSelect) return;
+    const list = Array.isArray(models) && models.length > 0 ? models : [defaultModel];
+    let saved = '';
+    try {
+      saved = localStorage.getItem(MODEL_STORAGE_KEY) || '';
+    } catch {
+      saved = '';
+    }
+    const chosen = list.includes(saved) ? saved : defaultModel;
+    apiModel = chosen;
+    modelSelect.innerHTML = list
+      .map((m) => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`)
+      .join('');
+    modelSelect.value = chosen;
+  }
+
+  async function checkApiStatus() {
+    try {
+      const resp = await fetch('/api/status', { cache: 'no-store' });
+      if (!resp.ok) throw new Error('status failed');
+      const data = await resp.json();
+      apiConfigured = Boolean(data.configured);
+      apiProvider = data.provider || apiProvider;
+      populateModelSelect(data.models, data.model || apiModel);
+      apiStatusPill.classList.remove('ok', 'warn');
+      if (apiConfigured) {
+        apiStatusPill.textContent = 'AI connected';
+        apiStatusPill.classList.add('ok');
+      } else {
+        apiStatusPill.textContent = 'Add API key to .env';
+        apiStatusPill.classList.add('warn');
+      }
+    } catch {
+      apiConfigured = false;
+      apiStatusPill.classList.remove('ok', 'warn');
+      apiStatusPill.textContent = 'API proxy offline (local mode)';
+      apiStatusPill.classList.add('warn');
+    }
+  }
+
+  function runLocalAnalysis(notice = '') {
+    const text = hookInput.value.trim();
+    if (!text) {
+      emptyState.classList.remove('hidden');
+      resultsBody.classList.add('hidden');
+      lastResult = null;
+      return;
+    }
+    const res = scoreHook(text, currentPlatform);
+    res.source = 'local';
+    renderResult(res, notice);
+  }
+
+  async function runAnalysis() {
+    const text = hookInput.value.trim();
+    if (!text) {
+      emptyState.classList.remove('hidden');
+      resultsBody.classList.add('hidden');
+      lastResult = null;
+      return;
+    }
+
+    const reqId = ++activeRequestId;
+    setLoading(true);
+
+    try {
+      const resp = await fetch('/api/rate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ hook: text, platform: currentPlatform, model: apiModel }),
+      });
+      const data = await resp.json();
+      if (reqId !== activeRequestId) return;
+
+      if (!resp.ok) {
+        if (data.code === 'MISSING_KEY') {
+          apiConfigured = false;
+          apiStatusPill.textContent = 'Add API key to .env';
+          apiStatusPill.classList.remove('ok');
+          apiStatusPill.classList.add('warn');
+          runLocalAnalysis('API key is not set in .env yet — showing local heuristic fallback. Add your key to .env for AI scoring & rewrites.');
+          return;
+        }
+        runLocalAnalysis(`AI API error: ${data.error || 'request failed'} — showing local fallback.`);
+        return;
+      }
+
+      apiConfigured = true;
+      apiStatusPill.textContent = 'AI connected';
+      apiStatusPill.classList.remove('warn');
+      apiStatusPill.classList.add('ok');
+      renderResult(data);
+    } catch {
+      if (reqId !== activeRequestId) return;
+      runLocalAnalysis('Could not reach local API server (/api/rate) — showing local fallback.');
+    } finally {
+      if (reqId === activeRequestId) setLoading(false);
+    }
+  }
+
+  function loadHistory() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function saveHistory() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(history));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+
+  function renderHistory() {
+    historyCountEl.textContent = `${history.length} saved`;
+    if (history.length === 0) {
+      historyListEl.innerHTML =
+        '<div class="history-empty">No saved hooks yet. Rate a hook and click <strong>Save to history</strong> to track iterations.</div>';
+      return;
+    }
+
+    historyListEl.innerHTML = history
+      .map((item) => {
+        const c = colorForScore(item.total);
+        const pLabel = PLATFORMS[item.platform]?.label || item.platform;
+        return `
+          <div class="history-item" data-id="${escapeHtml(item.id)}">
+            <div class="history-score" style="color:${c}">${item.total}</div>
+            <div class="history-text" title="${escapeHtml(item.text)}">${escapeHtml(item.text)}</div>
+            <div class="history-meta">
+              <span>${escapeHtml(pLabel)}</span>
+              <span>${escapeHtml(item.grade)}</span>
+              <button class="history-del" type="button" data-del="${escapeHtml(item.id)}" aria-label="Delete saved hook">&times;</button>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    historyListEl.querySelectorAll('.history-item').forEach((row) => {
+      row.addEventListener('click', (e) => {
+        if (e.target.closest('.history-del')) return;
+        const found = history.find((h) => h.id === row.dataset.id);
+        if (!found) return;
+        currentPlatform = found.platform in PLATFORMS ? found.platform : 'tiktok';
+        syncPlatformButtons();
+        hookInput.value = found.text;
+        updateEditorStats();
+        runAnalysis();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      });
+    });
+
+    historyListEl.querySelectorAll('.history-del').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        history = history.filter((h) => h.id !== btn.dataset.del);
+        saveHistory();
+        renderHistory();
+      });
+    });
+  }
+
+  function syncPlatformButtons() {
+    document.querySelectorAll('.platform-pill').forEach((pill) => {
+      const active = pill.dataset.platform === currentPlatform;
+      pill.classList.toggle('active', active);
+      pill.setAttribute('aria-selected', String(active));
+    });
+  }
+
+  let toastTimer = null;
+  function showToast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2200);
+  }
+
+  // Event listeners
+  if (modelSelect) {
+    modelSelect.addEventListener('change', () => {
+      apiModel = modelSelect.value;
+      try {
+        localStorage.setItem(MODEL_STORAGE_KEY, apiModel);
+      } catch {
+        // ignore storage errors
+      }
+      showToast(`Model set to ${apiModel}`);
+    });
+  }
+
+  document.querySelectorAll('.platform-pill').forEach((pill) => {
+    pill.addEventListener('click', () => {
+      currentPlatform = pill.dataset.platform;
+      syncPlatformButtons();
+      updateEditorStats();
+      if (hookInput.value.trim()) runAnalysis();
+    });
+  });
+
+  document.querySelectorAll('.example-chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      hookInput.value = chip.dataset.hook || '';
+      updateEditorStats();
+      runAnalysis();
+    });
+  });
+
+  hookInput.addEventListener('input', () => {
+    updateEditorStats();
+    if (liveToggle.checked) {
+      runLocalAnalysis('Live local preview — click "Rate Hook" for AI scoring.');
+    }
+  });
+
+  hookInput.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      e.preventDefault();
+      runAnalysis();
+    }
+  });
+
+  analyzeBtn.addEventListener('click', () => {
+    if (!hookInput.value.trim()) {
+      showToast('Paste a hook first');
+      hookInput.focus();
+      return;
+    }
+    runAnalysis();
+  });
+
+  copyHookBtn.addEventListener('click', async () => {
+    if (!lastResult) return;
+    try {
+      await navigator.clipboard.writeText(lastResult.text);
+      showToast('Hook copied to clipboard');
+    } catch {
+      showToast('Select and copy from the editor');
+    }
+  });
+
+  saveSnapshotBtn.addEventListener('click', () => {
+    if (!lastResult) return;
+    const entry = {
+      id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      text: lastResult.text,
+      platform: lastResult.platform,
+      total: lastResult.total,
+      grade: lastResult.grade,
+      ts: Date.now(),
+    };
+    history.unshift(entry);
+    history = history.slice(0, 30);
+    saveHistory();
+    renderHistory();
+    showToast('Saved to history');
+  });
+
+  clearHistoryBtn.addEventListener('click', () => {
+    if (history.length === 0) return;
+    history = [];
+    saveHistory();
+    renderHistory();
+    showToast('History cleared');
+  });
+
+  // Script Reviewer DOM refs
+  const hookView = document.getElementById('hookView');
+  const scriptView = document.getElementById('scriptView');
+  const scriptTopic = document.getElementById('scriptTopic');
+  const scriptAudience = document.getElementById('scriptAudience');
+  const scriptGoal = document.getElementById('scriptGoal');
+  const scriptPlatform = document.getElementById('scriptPlatform');
+  const scriptLength = document.getElementById('scriptLength');
+  const scriptTone = document.getElementById('scriptTone');
+  const scriptInspiration = document.getElementById('scriptInspiration');
+  const inspirationMode = document.getElementById('inspirationMode');
+  const followupSection = document.getElementById('followupSection');
+  const followupList = document.getElementById('followupList');
+  const scriptError = document.getElementById('scriptError');
+  const askQuestionsBtn = document.getElementById('askQuestionsBtn');
+  const generateScriptBtn = document.getElementById('generateScriptBtn');
+  const scriptResultCard = document.getElementById('scriptResultCard');
+  const scriptSourceBadge = document.getElementById('scriptSourceBadge');
+  const scriptTimeBadge = document.getElementById('scriptTimeBadge');
+  const scriptTitle = document.getElementById('scriptTitle');
+  const scriptBeats = document.getElementById('scriptBeats');
+  const scriptRingProgress = document.getElementById('scriptRingProgress');
+  const scriptTotalScore = document.getElementById('scriptTotalScore');
+  const scriptGradeBadge = document.getElementById('scriptGradeBadge');
+  const scriptVerdictLabel = document.getElementById('scriptVerdictLabel');
+  const scriptVerdictSummary = document.getElementById('scriptVerdictSummary');
+  const scriptMetricsGrid = document.getElementById('scriptMetricsGrid');
+  const scriptNotesList = document.getElementById('scriptNotesList');
+  const inspirationNotesBlock = document.getElementById('inspirationNotesBlock');
+  const inspirationNotesList = document.getElementById('inspirationNotesList');
+  const copyScriptBtn = document.getElementById('copyScriptBtn');
+  const sendHookBtn = document.getElementById('sendHookBtn');
+
+  let currentFollowupQuestions = [];
+  let lastScriptResult = null;
+
+  const downloadView = document.getElementById('downloadView');
+  const dlUrlInput = document.getElementById('dlUrlInput');
+  const dlError = document.getElementById('dlError');
+  const dlInfoBtn = document.getElementById('dlInfoBtn');
+  const dlStartBtn = document.getElementById('dlStartBtn');
+  const dlStatusNote = document.getElementById('dlStatusNote');
+  const dlPreviewCard = document.getElementById('dlPreviewCard');
+  const dlThumb = document.getElementById('dlThumb');
+  const dlUploader = document.getElementById('dlUploader');
+  const dlDuration = document.getElementById('dlDuration');
+  const dlTitle = document.getElementById('dlTitle');
+  const dlQualityWrap = document.getElementById('dlQualityWrap');
+  const dlQualitySlider = document.getElementById('dlQualitySlider');
+  const dlQualityBadge = document.getElementById('dlQualityBadge');
+  const dlQualityMin = document.getElementById('dlQualityMin');
+  const dlQualityMax = document.getElementById('dlQualityMax');
+  const dlQualityHint = document.getElementById('dlQualityHint');
+  const dlUrlLabel = document.getElementById('dlUrlLabel');
+  let dlFormat = 'mp4';
+  let dlSource = 'tiktok';
+  const SOURCE_DEFAULTS = {
+    tiktok: {
+      label: 'TikTok video link',
+      placeholder: 'https://www.tiktok.com/@username/video/...',
+      qualities: [
+        { width: 360, height: 640, label: '360×640 px', filesize: 0 },
+        { width: 540, height: 960, label: '540×960 px', filesize: 0 },
+        { width: 720, height: 1280, label: '720×1280 px', filesize: 0 },
+        { width: 1080, height: 1920, label: '1080×1920 px', filesize: 0 },
+      ],
+    },
+    youtube: {
+      label: 'YouTube video or Shorts link',
+      placeholder: 'https://www.youtube.com/watch?v=... or https://youtu.be/...',
+      qualities: [
+        { width: 640, height: 360, label: '640×360 px', filesize: 0 },
+        { width: 854, height: 480, label: '854×480 px', filesize: 0 },
+        { width: 1280, height: 720, label: '1280×720 px', filesize: 0 },
+        { width: 1920, height: 1080, label: '1920×1080 px', filesize: 0 },
+      ],
+    },
+  };
+  let dlQualities = [...SOURCE_DEFAULTS.tiktok.qualities];
+  let dlAutoFetchTimer = null;
+
+  function setDlSource(source, resetQualities = true) {
+    dlSource = source === 'youtube' ? 'youtube' : 'tiktok';
+    const cfg = SOURCE_DEFAULTS[dlSource];
+    document.querySelectorAll('.dl-source-pill').forEach((p) => {
+      p.classList.toggle('active', p.dataset.source === dlSource);
+    });
+    if (dlUrlLabel) dlUrlLabel.textContent = cfg.label;
+    if (dlUrlInput) dlUrlInput.placeholder = cfg.placeholder;
+    if (resetQualities) setAvailableQualities(cfg.qualities, false);
+  }
+
+  document.querySelectorAll('.dl-source-pill').forEach((pill) => {
+    pill.addEventListener('click', () => {
+      setDlSource(pill.dataset.source || 'tiktok', true);
+      showDlError('');
+    });
+  });
+
+  function formatBytes(bytes) {
+    if (!bytes || bytes <= 0) return '';
+    const mb = bytes / (1024 * 1024);
+    return mb >= 1 ? ` · ~${mb.toFixed(1)} MB` : ` · ~${Math.max(1, Math.round(bytes / 1024))} KB`;
+  }
+
+  function qualityLabelWithPx(q) {
+    if (!q) return '';
+    if (q.width && q.height) return `${q.width}×${q.height} px`;
+    return String(q.label || '').includes('px') ? q.label : `${q.label} px`;
+  }
+
+  function updateQualityLabel() {
+    if (!dlQualitySlider || !dlQualityBadge) return;
+    const idx = Math.max(0, Math.min(dlQualities.length - 1, Number(dlQualitySlider.value || 0)));
+    const q = dlQualities[idx];
+    const isMin = dlQualities.length > 1 && idx === 0;
+    const isMax = dlQualities.length > 1 && idx === dlQualities.length - 1;
+    const tag = isMax ? ' (Max)' : isMin ? ' (Worst)' : '';
+    dlQualityBadge.textContent = `${qualityLabelWithPx(q)}${tag}${formatBytes(q.filesize)}`;
+  }
+
+  function setAvailableQualities(list, fromVideo = false) {
+    const fallback = SOURCE_DEFAULTS[dlSource].qualities;
+    dlQualities = Array.isArray(list) && list.length > 0 ? list : [...fallback];
+    if (dlQualitySlider) {
+      dlQualitySlider.min = '0';
+      dlQualitySlider.max = String(Math.max(0, dlQualities.length - 1));
+      dlQualitySlider.value = String(Math.max(0, dlQualities.length - 1));
+      dlQualitySlider.disabled = dlQualities.length <= 1;
+    }
+    if (dlQualityMin) dlQualityMin.textContent = qualityLabelWithPx(dlQualities[0]);
+    if (dlQualityMax) dlQualityMax.textContent = qualityLabelWithPx(dlQualities[dlQualities.length - 1]);
+    if (dlQualityHint) {
+      dlQualityHint.textContent = fromVideo
+        ? `${dlQualities.length} ${dlQualities.length === 1 ? 'resolution' : 'resolutions'} on this video`
+        : 'Paste a TikTok or YouTube link to load exact pixels';
+    }
+    updateQualityLabel();
+  }
+
+  if (dlQualitySlider) {
+    dlQualitySlider.addEventListener('input', updateQualityLabel);
+  }
+  setAvailableQualities(SOURCE_DEFAULTS.tiktok.qualities, false);
+
+  async function fetchVideoInfo(url) {
+    if (!url) return;
+    showDlError('');
+    if (dlInfoBtn) {
+      dlInfoBtn.disabled = true;
+      dlInfoBtn.textContent = 'Loading...';
+    }
+    try {
+      const resp = await fetch('/api/media/info', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        showDlError(data.error || 'Could not load video info.');
+        dlPreviewCard.classList.add('hidden');
+        return;
+      }
+      dlUploader.textContent = data.uploader ? `@${String(data.uploader).replace(/^@/, '')}` : 'TikTok';
+      dlDuration.textContent = data.duration ? `${Math.round(Number(data.duration))}s` : 'TikTok';
+      dlTitle.textContent = data.title || 'TikTok video';
+      if (data.thumbnail) {
+        dlThumb.src = data.thumbnail;
+        dlThumb.classList.remove('hidden');
+      } else {
+        dlThumb.classList.add('hidden');
+      }
+      if (Array.isArray(data.qualities) && data.qualities.length > 0) {
+        setAvailableQualities(data.qualities, true);
+      }
+      dlPreviewCard.classList.remove('hidden');
+    } catch {
+      showDlError('Could not reach /api/media/info.');
+    } finally {
+      if (dlInfoBtn) {
+        dlInfoBtn.disabled = false;
+        dlInfoBtn.textContent = 'Preview info';
+      }
+    }
+  }
+
+  if (dlUrlInput) {
+    dlUrlInput.addEventListener('input', () => {
+      clearTimeout(dlAutoFetchTimer);
+      const val = dlUrlInput.value.trim();
+      const isTikTok = /^https?:\/\/([a-z0-9-]+\.)?tiktok\.com\//i.test(val);
+      const isYouTube = /^https?:\/\/([a-z0-9-]+\.)?(youtube\.com|youtu\.be)\//i.test(val);
+      if (isYouTube && dlSource !== 'youtube') setDlSource('youtube', false);
+      if (isTikTok && dlSource !== 'tiktok') setDlSource('tiktok', false);
+      if (isTikTok || isYouTube) {
+        dlAutoFetchTimer = setTimeout(() => fetchVideoInfo(val), 500);
+      }
+    });
+  }
+
+  function switchMode(mode) {
+    hookView.classList.toggle('hidden', mode !== 'hook');
+    scriptView.classList.toggle('hidden', mode !== 'script');
+    downloadView.classList.toggle('hidden', mode !== 'download');
+    document.querySelectorAll('.mode-tab').forEach((tab) => {
+      tab.classList.toggle('active', tab.dataset.mode === mode);
+    });
+    if (mode === 'download') checkMediaStatus();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function showDlError(msg) {
+    if (!msg) {
+      dlError.classList.add('hidden');
+      dlError.textContent = '';
+      return;
+    }
+    dlError.textContent = msg;
+    dlError.classList.remove('hidden');
+  }
+
+  async function checkMediaStatus() {
+    try {
+      const resp = await fetch('/api/media/status', { cache: 'no-store' });
+      if (!resp.ok) throw new Error('status failed');
+      const data = await resp.json();
+      if (!data.yt_dlp) {
+        dlStatusNote.textContent = 'yt-dlp missing on server — run: pip install yt-dlp';
+      } else if (!data.ffmpeg) {
+        dlStatusNote.textContent = 'yt-dlp ready · MP4 works directly (audio downloads as M4A unless ffmpeg is installed for MP3 conversion).';
+      } else {
+        dlStatusNote.textContent = 'yt-dlp & ffmpeg ready · MP3 extracts the full video audio (voice + music + SFX).';
+      }
+    } catch {
+      dlStatusNote.textContent = 'Media status unavailable — check local server.';
+    }
+  }
+
+  document.querySelectorAll('.format-pill').forEach((pill) => {
+    pill.addEventListener('click', () => {
+      dlFormat = pill.dataset.format || 'mp4';
+      document.querySelectorAll('.format-pill').forEach((p) => p.classList.toggle('active', p === pill));
+      if (dlQualityWrap) {
+        dlQualityWrap.classList.toggle('hidden', dlFormat !== 'mp4');
+      }
+      const label = dlStartBtn.querySelector('span');
+      if (label) {
+        label.textContent = dlFormat === 'mp3' ? 'Download audio' : 'Download MP4';
+      }
+    });
+  });
+
+  if (dlInfoBtn) {
+    dlInfoBtn.addEventListener('click', () => {
+      const url = dlUrlInput.value.trim();
+      if (!url) {
+        showDlError('Paste a TikTok or YouTube link first.');
+        dlUrlInput.focus();
+        return;
+      }
+      fetchVideoInfo(url);
+    });
+  }
+
+  if (dlStartBtn) {
+    dlStartBtn.addEventListener('click', async () => {
+      const url = dlUrlInput.value.trim();
+      if (!url) {
+        showDlError('Paste a TikTok or YouTube link first.');
+        dlUrlInput.focus();
+        return;
+      }
+      showDlError('');
+      dlStartBtn.disabled = true;
+      const label = dlStartBtn.querySelector('span');
+      const orig = label ? label.textContent : 'Download';
+      if (label) label.textContent = 'Downloading...';
+      try {
+        const selectedQ = dlQualities[Math.max(0, Math.min(dlQualities.length - 1, Number(dlQualitySlider?.value || 0)))];
+        const maxHeight = dlFormat === 'mp4' && selectedQ ? Number(selectedQ.height || 0) : 0;
+        const resp = await fetch('/api/media/download', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url, format: dlFormat, max_height: maxHeight }),
+        });
+        if (!resp.ok) {
+          let errMsg = 'Download failed.';
+          try {
+            const errData = await resp.json();
+            errMsg = errData.error || errMsg;
+          } catch {
+            // ignore
+          }
+          showDlError(errMsg);
+          return;
+        }
+        const blob = await resp.blob();
+        const fname = resp.headers.get('X-Filename') || `tiktok.${dlFormat}`;
+        const a = document.createElement('a');
+        const objUrl = URL.createObjectURL(blob);
+        a.href = objUrl;
+        a.download = fname;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(objUrl), 4000);
+        showToast(`Downloaded ${fname}`);
+      } catch {
+        showDlError('Could not reach /api/media/download.');
+      } finally {
+        dlStartBtn.disabled = false;
+        if (label) label.textContent = orig;
+      }
+    });
+  }
+
+  function showScriptError(msg) {
+    if (!msg) {
+      scriptError.classList.add('hidden');
+      scriptError.textContent = '';
+      return;
+    }
+    scriptError.textContent = msg;
+    scriptError.classList.remove('hidden');
+  }
+
+  function renderFollowupQuestions(questions) {
+    currentFollowupQuestions = Array.isArray(questions) ? questions : [];
+    if (currentFollowupQuestions.length === 0) {
+      followupSection.classList.add('hidden');
+      followupList.innerHTML = '';
+      return;
+    }
+    followupList.innerHTML = currentFollowupQuestions
+      .map(
+        (q, i) => `
+          <div class="followup-item">
+            <label for="fq_${i}">${escapeHtml(q.question || '')}</label>
+            <input id="fq_${i}" data-q-idx="${i}" class="q-input" type="text" placeholder="${escapeHtml(q.placeholder || 'Your answer...')}" />
+          </div>
+        `
+      )
+      .join('');
+    followupSection.classList.remove('hidden');
+  }
+
+  function collectFollowupAnswers() {
+    return currentFollowupQuestions
+      .map((q, i) => {
+        const input = document.getElementById(`fq_${i}`);
+        return {
+          question: q.question || '',
+          answer: input ? input.value.trim() : '',
+        };
+      })
+      .filter((item) => item.answer.length > 0);
+  }
+
+  function renderScriptResult(res) {
+    lastScriptResult = res;
+    scriptResultCard.classList.remove('hidden');
+
+    scriptSourceBadge.textContent = `AI · ${res.model || apiModel}`;
+    scriptTimeBadge.textContent = `~${res.estimated_seconds || 35}s spoken`;
+    scriptTitle.textContent = res.title || 'Generated Script';
+
+    const sections = Array.isArray(res.sections) ? res.sections : [];
+    if (sections.length > 0) {
+      scriptBeats.innerHTML = sections
+        .map(
+          (s) => `
+            <div class="beat-card">
+              <div class="beat-top">
+                <span class="beat-name">${escapeHtml(s.beat || 'Beat')}</span>
+                <span class="beat-time">${escapeHtml(s.time || '')}</span>
+              </div>
+              <div class="beat-spoken">${escapeHtml(s.spoken || '')}</div>
+              ${s.visual ? `<div class="beat-visual"><strong>Visual / On-screen:</strong> ${escapeHtml(s.visual)}</div>` : ''}
+            </div>
+          `
+        )
+        .join('');
+    } else {
+      scriptBeats.innerHTML = `<div class="beat-card"><div class="beat-spoken">${escapeHtml(res.full_script || '')}</div></div>`;
+    }
+
+    const rev = res.review || {};
+    const total = Number(rev.total || 0);
+    const color = colorForScore(total);
+    scriptRingProgress.style.stroke = color;
+    scriptRingProgress.style.strokeDashoffset = String(RING_CIRCUMFERENCE * (1 - total / 100));
+    scriptTotalScore.textContent = String(total);
+    scriptGradeBadge.textContent = rev.grade || '—';
+    scriptGradeBadge.style.color = color;
+    scriptGradeBadge.style.borderColor = color;
+    scriptVerdictLabel.textContent = rev.label || 'Script Review';
+    scriptVerdictSummary.textContent = rev.summary || '';
+
+    const metrics = Array.isArray(rev.metrics) ? rev.metrics : [];
+    scriptMetricsGrid.innerHTML = metrics
+      .map((m) => {
+        const c = colorForScore(Number(m.score || 0));
+        return `
+          <div class="metric-item">
+            <div class="metric-top">
+              <span class="metric-name">${escapeHtml(m.key || '')}</span>
+              <span class="metric-score" style="color:${c}">${m.score ?? 0}</span>
+            </div>
+            <div class="metric-bar">
+              <div class="metric-fill" style="width:${m.score ?? 0}%;background:${c}"></div>
+            </div>
+            <div class="metric-note">${escapeHtml(m.note || '')}</div>
+          </div>
+        `;
+      })
+      .join('');
+
+    const notes = Array.isArray(rev.notes) ? rev.notes : [];
+    scriptNotesList.innerHTML = notes
+      .map((n) => `<li class="signal-item good"><span class="signal-dot" aria-hidden="true"></span><span>${escapeHtml(n)}</span></li>`)
+      .join('');
+
+    const inspNotes = Array.isArray(res.inspiration_notes) ? res.inspiration_notes.filter(Boolean) : [];
+    if (inspNotes.length > 0) {
+      inspirationNotesList.innerHTML = inspNotes
+        .map((n) => `<li class="signal-item warn"><span class="signal-dot" aria-hidden="true"></span><span>${escapeHtml(n)}</span></li>`)
+        .join('');
+      inspirationNotesBlock.classList.remove('hidden');
+    } else {
+      inspirationNotesBlock.classList.add('hidden');
+      inspirationNotesList.innerHTML = '';
+    }
+
+    scriptResultCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  document.querySelectorAll('.mode-tab').forEach((tab) => {
+    tab.addEventListener('click', () => switchMode(tab.dataset.mode));
+  });
+
+  document.querySelectorAll('.mini-pills').forEach((group) => {
+    const target = document.getElementById(group.dataset.target);
+    if (!target) return;
+    group.querySelectorAll('.mini-pill').forEach((pill) => {
+      pill.addEventListener('click', () => {
+        target.value = pill.dataset.val || '';
+        target.focus();
+      });
+    });
+  });
+
+  if (askQuestionsBtn) {
+    askQuestionsBtn.addEventListener('click', async () => {
+      const topic = scriptTopic.value.trim();
+      if (!topic) {
+        showScriptError('Enter what your video is about first (step 01).');
+        scriptTopic.focus();
+        return;
+      }
+      showScriptError('');
+      askQuestionsBtn.disabled = true;
+      const origText = askQuestionsBtn.textContent;
+      askQuestionsBtn.textContent = 'Thinking of questions...';
+      try {
+        const resp = await fetch('/api/script/questions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            topic,
+            platform: scriptPlatform.value,
+            inspiration: scriptInspiration.value.trim(),
+            model: apiModel,
+          }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          showScriptError(data.error || 'Could not generate follow-up questions.');
+          return;
+        }
+        renderFollowupQuestions(data.questions || []);
+        showToast('Answer the follow-ups, then generate your script');
+      } catch {
+        showScriptError('Could not reach /api/script/questions.');
+      } finally {
+        askQuestionsBtn.disabled = false;
+        askQuestionsBtn.textContent = origText;
+      }
+    });
+  }
+
+  if (generateScriptBtn) {
+    generateScriptBtn.addEventListener('click', async () => {
+      const topic = scriptTopic.value.trim();
+      if (!topic) {
+        showScriptError('Enter what your video is about first (step 01).');
+        scriptTopic.focus();
+        return;
+      }
+      showScriptError('');
+      generateScriptBtn.disabled = true;
+      const label = generateScriptBtn.querySelector('span');
+      if (label) label.textContent = 'Writing & reviewing...';
+      scriptResultCard.classList.add('loading');
+      try {
+        const resp = await fetch('/api/script/generate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            topic,
+            audience: scriptAudience.value.trim(),
+            goal: scriptGoal.value.trim(),
+            platform: scriptPlatform.value,
+            length: scriptLength.value,
+            tone: scriptTone.value,
+            inspiration: scriptInspiration.value.trim(),
+            inspiration_mode: inspirationMode.value,
+            answers: collectFollowupAnswers(),
+            model: apiModel,
+          }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          showScriptError(data.error || 'Could not generate script.');
+          return;
+        }
+        renderScriptResult(data);
+        showToast('Script generated and reviewed');
+      } catch {
+        showScriptError('Could not reach /api/script/generate.');
+      } finally {
+        generateScriptBtn.disabled = false;
+        if (label) label.textContent = 'Generate & review script';
+        scriptResultCard.classList.remove('loading');
+      }
+    });
+  }
+
+  const scriptMakerTray = document.getElementById('scriptMakerTray');
+  const scriptReviewerTray = document.getElementById('scriptReviewerTray');
+  const reviewScriptInput = document.getElementById('reviewScriptInput');
+  const reviewPlatform = document.getElementById('reviewPlatform');
+  const reviewGoal = document.getElementById('reviewGoal');
+  const reviewError = document.getElementById('reviewError');
+  const reviewScriptBtn = document.getElementById('reviewScriptBtn');
+
+  document.querySelectorAll('.submode-tab').forEach((tab) => {
+    tab.addEventListener('click', () => {
+      const m = tab.dataset.scriptMode;
+      document.querySelectorAll('.submode-tab').forEach((t) => t.classList.toggle('active', t === tab));
+      if (scriptMakerTray) scriptMakerTray.classList.toggle('hidden', m !== 'maker');
+      if (scriptReviewerTray) scriptReviewerTray.classList.toggle('hidden', m !== 'reviewer');
+    });
+  });
+
+  if (reviewScriptBtn) {
+    reviewScriptBtn.addEventListener('click', async () => {
+      const script = reviewScriptInput ? reviewScriptInput.value.trim() : '';
+      if (!script) {
+        if (reviewError) {
+          reviewError.textContent = 'Paste your script first.';
+          reviewError.classList.remove('hidden');
+        }
+        reviewScriptInput?.focus();
+        return;
+      }
+      if (reviewError) {
+        reviewError.classList.add('hidden');
+        reviewError.textContent = '';
+      }
+      reviewScriptBtn.disabled = true;
+      const label = reviewScriptBtn.querySelector('span');
+      if (label) label.textContent = 'Reviewing script...';
+      scriptResultCard.classList.add('loading');
+      try {
+        const resp = await fetch('/api/script/review', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            script,
+            platform: reviewPlatform ? reviewPlatform.value : 'tiktok',
+            goal: reviewGoal ? reviewGoal.value.trim() : '',
+            model: apiModel,
+          }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          if (reviewError) {
+            reviewError.textContent = data.error || 'Could not review script.';
+            reviewError.classList.remove('hidden');
+          }
+          return;
+        }
+        renderScriptResult(data);
+        showToast('Script reviewed & improved version ready');
+      } catch {
+        if (reviewError) {
+          reviewError.textContent = 'Could not reach /api/script/review.';
+          reviewError.classList.remove('hidden');
+        }
+      } finally {
+        reviewScriptBtn.disabled = false;
+        if (label) label.textContent = 'Review my script';
+        scriptResultCard.classList.remove('loading');
+      }
+    });
+  }
+
+  if (copyScriptBtn) {
+    copyScriptBtn.addEventListener('click', async () => {
+      if (!lastScriptResult) return;
+      const text =
+        lastScriptResult.full_script ||
+        (lastScriptResult.sections || []).map((s) => `${s.beat}: ${s.spoken}`).join('\n\n');
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast('Full script copied to clipboard');
+      } catch {
+        showToast('Select the script text to copy');
+      }
+    });
+  }
+
+  if (sendHookBtn) {
+    sendHookBtn.addEventListener('click', () => {
+      if (!lastScriptResult || !lastScriptResult.hook) return;
+      currentPlatform = lastScriptResult.platform in PLATFORMS ? lastScriptResult.platform : 'tiktok';
+      syncPlatformButtons();
+      hookInput.value = lastScriptResult.hook;
+      updateEditorStats();
+      switchMode('hook');
+      runAnalysis();
+    });
+  }
+
+  // Initial state
+  updateEditorStats();
+  renderHistory();
+  checkApiStatus();
+})();

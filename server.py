@@ -1,0 +1,1037 @@
+"""HookBench local server with OpenAI-compatible & Gemini API proxy.
+
+Serves static files from the project directory and exposes:
+  GET  /api/status  - Reports whether API key is configured, active provider, and model.
+  POST /api/rate    - Rates a social media hook and returns structured JSON.
+
+Uses only Python standard library (no pip installs required).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.parse
+import urllib.request
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+ROOT_DIR = Path(__file__).resolve().parent
+ENV_PATH = ROOT_DIR / ".env"
+
+DEFAULT_GEMINI_MODEL = "gemini-4-helium"
+DEFAULT_OPENAI_MODEL = "gpt-6.3-astra"
+DEFAULT_OPENAI_BASE_URL = "https://codex-everywhere.com/v1"
+
+OPENAI_MODELS = [
+    "gpt-6.3-astra",
+    "gpt-6-luna",
+    "gpt-6.2-sol",
+    "gpt-6.2-astra",
+    "gpt-6.1-terra",
+    "gpt-6.1-sol",
+    "gpt-6-astra",
+    "gpt-6-sol",
+    "gpt-5.6-luna",
+    "gpt-5.6-sol",
+    "gpt-5.6-terra",
+]
+
+GEMINI_MODELS = [
+    "gemini-4-helium",
+    "gemini-3.5-flash-lite",
+]
+
+PLATFORM_LABELS = {
+    "tiktok": "TikTok (short-form vertical video, 3-second scroll window, ideal 6-15 spoken words)",
+    "reels": "Instagram Reels (short-form vertical video, ideal 6-16 spoken words)",
+    "shorts": "YouTube Shorts (fast vertical video, ideal 5-14 spoken words)",
+    "x": "X / Twitter Thread (text opener, ideal 8-22 words before the fold)",
+    "linkedin": "LinkedIn post (professional feed opener, punchy first 1-2 lines before 'see more')",
+}
+
+GEMINI_RESPONSE_SCHEMA: dict[str, Any] = {
+    "type": "OBJECT",
+    "properties": {
+        "total": {"type": "INTEGER"},
+        "grade": {"type": "STRING"},
+        "label": {"type": "STRING"},
+        "summary": {"type": "STRING"},
+        "metrics": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "key": {"type": "STRING"},
+                    "score": {"type": "INTEGER"},
+                    "note": {"type": "STRING"},
+                },
+                "required": ["key", "score", "note"],
+            },
+        },
+        "signals": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "kind": {"type": "STRING", "enum": ["good", "warn", "bad"]},
+                    "text": {"type": "STRING"},
+                },
+                "required": ["kind", "text"],
+            },
+        },
+        "highlights": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "phrase": {"type": "STRING"},
+                    "kind": {"type": "STRING", "enum": ["good", "bad", "num"]},
+                },
+                "required": ["phrase", "kind"],
+            },
+        },
+        "rewrites": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "angle": {"type": "STRING"},
+                    "text": {"type": "STRING"},
+                },
+                "required": ["angle", "text"],
+            },
+        },
+    },
+    "required": ["total", "grade", "label", "summary", "metrics", "signals", "highlights", "rewrites"],
+}
+
+
+def load_dotenv(path: Path) -> None:
+    if not path.is_file():
+        return
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        value = value.strip().strip('"').strip("'")
+        if key:
+            os.environ[key] = value
+
+
+def get_config() -> dict[str, Any]:
+    load_dotenv(ENV_PATH)
+    provider = os.environ.get("API_PROVIDER", "openai").strip().lower()
+    if provider == "gemini":
+        model = os.environ.get("GEMINI_MODEL", DEFAULT_GEMINI_MODEL).strip() or DEFAULT_GEMINI_MODEL
+        api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+        return {"provider": "gemini", "model": model, "api_key": api_key, "configured": bool(api_key)}
+
+    base_url = os.environ.get("OPENAI_BASE_URL", DEFAULT_OPENAI_BASE_URL).strip().rstrip("/")
+    model = os.environ.get("OPENAI_MODEL", DEFAULT_OPENAI_MODEL).strip() or DEFAULT_OPENAI_MODEL
+    api_key = os.environ.get("OPENAI_API_KEY", "").strip()
+    return {
+        "provider": "openai",
+        "base_url": base_url,
+        "model": model,
+        "api_key": api_key,
+        "configured": bool(api_key),
+    }
+
+
+def score_to_grade(score: int) -> str:
+    if score >= 90:
+        return "S"
+    if score >= 78:
+        return "A"
+    if score >= 65:
+        return "B"
+    if score >= 50:
+        return "C"
+    return "D"
+
+
+def build_prompt(hook: str, platform_key: str) -> str:
+    platform_desc = PLATFORM_LABELS.get(platform_key, PLATFORM_LABELS["tiktok"])
+    return (
+        "You are a sharp short-form social media strategist and copy editor.\n"
+        f"Evaluate this opening hook for: {platform_desc}.\n\n"
+        f'HOOK:\n"""{hook}"""\n\n'
+        "Return ONLY valid JSON with this exact shape:\n"
+        "{\n"
+        '  "total": 0-100 integer,\n'
+        '  "grade": "S"|"A"|"B"|"C"|"D",\n'
+        '  "label": "Short 2-3 word verdict (e.g. Scroll-Stopper, Strong Hook, Needs Tension, Weak Opener)",\n'
+        '  "summary": "Concise 1-2 sentence critique specific to the hook and platform",\n'
+        '  "metrics": [\n'
+        '    {"key": "Curiosity Gap", "score": 0-100, "note": "4-7 word note"},\n'
+        '    {"key": "Clarity & Punch", "score": 0-100, "note": "4-7 word note"},\n'
+        '    {"key": "Specificity", "score": 0-100, "note": "4-7 word note"},\n'
+        '    {"key": "Stakes & Emotion", "score": 0-100, "note": "4-7 word note"},\n'
+        '    {"key": "Scroll Pacing", "score": 0-100, "note": "4-7 word note"},\n'
+        '    {"key": "Directness", "score": 0-100, "note": "4-7 word note"}\n'
+        "  ],\n"
+        '  "signals": [{"kind": "good"|"warn"|"bad", "text": "concrete observation"}],\n'
+        '  "highlights": [{"phrase": "exact verbatim substring from hook", "kind": "good"|"bad"|"num"}],\n'
+        '  "rewrites": [{"angle": "angle name", "text": "ready-to-post rewritten hook"}]\n'
+        "}\n\n"
+        "Rubric:\n"
+        "- Be honest and calibrated: generic intros ('Hey guys', 'In this video') score 20-45. "
+        "Decent hooks score 55-74. Strong hooks score 75-87. Only truly scroll-stopping hooks score 88+.\n"
+        "- Catch logical jumps, cliches, overused templates, and vague claims.\n"
+        "- Provide 3-6 signals and EXACTLY 3 natural, ready-to-post rewrites (no template splicing).\n"
+        "- Highlights must be exact substrings from the hook (good = power/curiosity, bad = filler/cliche, num = concrete proof/numbers).\n"
+        "- Grade scale: S (90-100), A (78-89), B (65-77), C (50-64), D (0-49)."
+    )
+
+
+def build_script_questions_prompt(topic: str, platform_key: str, inspiration: str) -> str:
+    platform_desc = PLATFORM_LABELS.get(platform_key, PLATFORM_LABELS["tiktok"])
+    insp_block = (
+        f'\nINSPIRATION SCRIPT (optional reference for pacing/structure):\n"""{inspiration}"""\n'
+        if inspiration
+        else ""
+    )
+    return (
+        "You are an expert short-form video scriptwriter and retention strategist.\n"
+        f"Before writing a script for {platform_desc}, ask EXACTLY 3 sharp, specific clarifying questions "
+        "that will make the script sound original, specific, and believable (not generic AI fluff).\n\n"
+        f'TOPIC:\n"""{topic}"""\n'
+        f"{insp_block}\n"
+        "Return ONLY valid JSON with this exact shape:\n"
+        "{\n"
+        '  "questions": [\n'
+        '    {"id": "q1", "question": "Specific short question", "placeholder": "Short example answer"},\n'
+        '    {"id": "q2", "question": "Specific short question", "placeholder": "Short example answer"},\n'
+        '    {"id": "q3", "question": "Specific short question", "placeholder": "Short example answer"}\n'
+        "  ]\n"
+        "}\n"
+        "- Keep each question under 14 words and directly tied to the topic.\n"
+        "- If an inspiration script was provided, make one question about how to adapt its structure or proof."
+    )
+
+
+def build_script_generate_prompt(data: dict[str, Any]) -> str:
+    platform_key = data["platform"]
+    platform_desc = PLATFORM_LABELS.get(platform_key, PLATFORM_LABELS["tiktok"])
+    qa_lines = []
+    for item in data.get("answers", []):
+        q = str(item.get("question", "")).strip()
+        a = str(item.get("answer", "")).strip()
+        if q and a:
+            qa_lines.append(f"- Q: {q}\n  A: {a}")
+    qa_block = "\n".join(qa_lines) if qa_lines else "None provided."
+
+    inspiration = data.get("inspiration", "").strip()
+    insp_mode = data.get("inspiration_mode", "structure").strip()
+    insp_block = (
+        f'\nINSPIRATION SCRIPT (mode: {insp_mode} — borrow structure/pacing/rhythm ONLY, do NOT copy phrases):\n"""{inspiration}"""\n'
+        if inspiration
+        else "\nINSPIRATION SCRIPT: None provided.\n"
+    )
+
+    return (
+        "You are an expert short-form video scriptwriter and retention editor.\n"
+        f"Write AND review a complete, ready-to-film script for: {platform_desc}.\n\n"
+        f"TOPIC: {data['topic']}\n"
+        f"TARGET AUDIENCE & PAIN: {data['audience'] or 'General viewers interested in this topic'}\n"
+        f"GOAL / CTA: {data['goal'] or 'Follow for more'}\n"
+        f"TARGET LENGTH: {data['length']}\n"
+        f"TONE: {data['tone']}\n"
+        f"FOLLOW-UP Q&A:\n{qa_block}\n"
+        f"{insp_block}\n"
+        "Return ONLY valid JSON with this exact shape:\n"
+        "{\n"
+        '  "title": "Short punchy working title",\n'
+        '  "hook": "Exact opening line spoken in first 3 seconds",\n'
+        '  "estimated_seconds": 35,\n'
+        '  "full_script": "Complete spoken script formatted with line breaks between beats",\n'
+        '  "sections": [\n'
+        '    {"beat": "Hook", "time": "0–3s", "spoken": "Exact spoken lines", "visual": "Brief b-roll/on-screen text cue"},\n'
+        '    {"beat": "Context", "time": "3–8s", "spoken": "...", "visual": "..."},\n'
+        '    {"beat": "Core Value", "time": "8–28s", "spoken": "...", "visual": "..."},\n'
+        '    {"beat": "Payoff / CTA", "time": "28–35s", "spoken": "...", "visual": "..."}\n'
+        "  ],\n"
+        '  "review": {\n'
+        '    "total": 0-100,\n'
+        '    "grade": "S"|"A"|"B"|"C"|"D",\n'
+        '    "label": "2-3 word verdict",\n'
+        '    "summary": "1-2 sentence honest critique of this script",\n'
+        '    "metrics": [\n'
+        '      {"key": "Hook Retention", "score": 0-100, "note": "4-7 word note"},\n'
+        '      {"key": "Pacing & Flow", "score": 0-100, "note": "4-7 word note"},\n'
+        '      {"key": "Value & Payoff", "score": 0-100, "note": "4-7 word note"},\n'
+        '      {"key": "Clarity", "score": 0-100, "note": "4-7 word note"},\n'
+        '      {"key": "CTA Strength", "score": 0-100, "note": "4-7 word note"}\n'
+        "    ],\n"
+        '    "notes": ["2-4 sharp delivery/editing tips to make it perform better"]\n'
+        "  },\n"
+        '  "inspiration_notes": ["If inspiration script was provided, 2-3 notes on what structural/pacing moves were adapted; otherwise empty array"]\n'
+        "}\n"
+        "Keep spoken language crisp, conversational, and natural to say out loud. Zero cheesy fluff."
+    )
+
+
+def build_script_review_prompt(script: str, platform_key: str, goal: str) -> str:
+    platform_desc = PLATFORM_LABELS.get(platform_key, PLATFORM_LABELS["tiktok"])
+    return (
+        "You are an expert short-form video retention editor and script critic.\n"
+        f"Review this EXISTING script for: {platform_desc}.\n"
+        f"Goal / CTA: {goal or 'Maximize retention and engagement'}\n\n"
+        f'EXISTING SCRIPT:\n"""{script}"""\n\n'
+        "Return ONLY valid JSON with this exact shape:\n"
+        "{\n"
+        '  "title": "Short label summarizing this script",\n'
+        '  "hook": "The opening line extracted from the script (or a sharper suggested opener)",\n'
+        '  "estimated_seconds": 35,\n'
+        '  "full_script": "Your improved, tighter, ready-to-film rewrite of the script",\n'
+        '  "sections": [\n'
+        '    {"beat": "Improved Hook", "time": "0–3s", "spoken": "Tighter spoken lines", "visual": "Suggested b-roll/on-screen cue"},\n'
+        '    {"beat": "Improved Body", "time": "3–25s", "spoken": "...", "visual": "..."},\n'
+        '    {"beat": "Improved CTA", "time": "25–35s", "spoken": "...", "visual": "..."}\n'
+        "  ],\n"
+        '  "review": {\n'
+        '    "total": 0-100,\n'
+        '    "grade": "S"|"A"|"B"|"C"|"D",\n'
+        '    "label": "2-3 word verdict",\n'
+        '    "summary": "Honest 1-2 sentence critique of the ORIGINAL script",\n'
+        '    "metrics": [\n'
+        '      {"key": "Hook Retention", "score": 0-100, "note": "4-7 word note"},\n'
+        '      {"key": "Pacing & Flow", "score": 0-100, "note": "4-7 word note"},\n'
+        '      {"key": "Value & Payoff", "score": 0-100, "note": "4-7 word note"},\n'
+        '      {"key": "Clarity", "score": 0-100, "note": "4-7 word note"},\n'
+        '      {"key": "CTA Strength", "score": 0-100, "note": "4-7 word note"}\n'
+        "    ],\n"
+        '    "notes": ["3-5 specific fixes: what to cut, move earlier, tighten, or rephrase from the ORIGINAL script"]\n'
+        "  },\n"
+        '  "inspiration_notes": []\n'
+        "}\n"
+        "Be honest and calibrated when scoring the ORIGINAL script, then deliver a genuinely tighter improved version."
+    )
+
+
+def call_llm_json(system_prompt: str, user_prompt: str, cfg: dict[str, Any], timeout: int = 55) -> dict[str, Any]:
+    if not cfg["api_key"]:
+        raise RuntimeError("MISSING_KEY")
+
+    if cfg["provider"] == "gemini":
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{cfg['model']}:generateContent"
+        payload = {
+            "contents": [{"parts": [{"text": f"{system_prompt}\n\n{user_prompt}"}]}],
+            "generationConfig": {"temperature": 0.5, "responseMimeType": "application/json"},
+        }
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json", "x-goog-api-key": cfg["api_key"]},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"Gemini API error ({exc.code}): {detail[:300]}") from exc
+        except urllib.error.URLError as exc:
+            raise RuntimeError(f"Network error contacting Gemini API: {exc.reason}") from exc
+        parts = ((body.get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
+        if not parts or "text" not in parts[0]:
+            raise RuntimeError("Gemini response missing text payload.")
+        return extract_json(parts[0]["text"])
+
+    url = f"{cfg['base_url']}/chat/completions"
+    payload = {
+        "model": cfg["model"],
+        "temperature": 0.5,
+        "response_format": {"type": "json_object"},
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+    }
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {cfg['api_key']}",
+            "User-Agent": "HookBench/1.0",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"API error ({exc.code}): {detail[:300]}") from exc
+    except urllib.error.URLError as exc:
+        raise RuntimeError(f"Network error contacting API: {exc.reason}") from exc
+    choices = body.get("choices") or []
+    if not choices:
+        raise RuntimeError("API returned no choices.")
+    content = (choices[0].get("message") or {}).get("content", "")
+    if not content:
+        raise RuntimeError("API returned empty message content.")
+    return extract_json(content)
+
+
+ALLOWED_TIKTOK_HOSTS = {
+    "tiktok.com",
+    "www.tiktok.com",
+    "m.tiktok.com",
+    "vm.tiktok.com",
+    "vt.tiktok.com",
+}
+
+ALLOWED_YOUTUBE_HOSTS = {
+    "youtube.com",
+    "www.youtube.com",
+    "m.youtube.com",
+    "music.youtube.com",
+    "youtu.be",
+}
+
+
+def detect_media_platform(raw_url: str) -> str | None:
+    try:
+        parsed = urllib.parse.urlparse(raw_url.strip())
+    except Exception:
+        return None
+    if parsed.scheme not in ("http", "https"):
+        return None
+    host = (parsed.hostname or "").lower()
+    if host in ALLOWED_TIKTOK_HOSTS or host.endswith(".tiktok.com"):
+        return "tiktok"
+    if host in ALLOWED_YOUTUBE_HOSTS or host.endswith(".youtube.com"):
+        return "youtube"
+    return None
+
+
+def is_valid_media_url(raw_url: str) -> bool:
+    return detect_media_platform(raw_url) is not None
+
+
+def safe_filename(title: str, ext: str) -> str:
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "", title or "tiktok_media").strip()
+    cleaned = re.sub(r"\s+", " ", cleaned)[:80].strip(". ")
+    if not cleaned:
+        cleaned = "tiktok_media"
+    ext = ext.lstrip(".") or "mp4"
+    return f"{cleaned}.{ext}"
+
+
+def get_ffmpeg_exe() -> str | None:
+    sys_ff = shutil.which("ffmpeg")
+    if sys_ff:
+        return sys_ff
+    try:
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        return None
+
+
+def get_media_capabilities() -> dict[str, Any]:
+    ytdlp_bin = shutil.which("yt-dlp")
+    has_ytdlp_mod = False
+    try:
+        import yt_dlp  # noqa: F401
+        has_ytdlp_mod = True
+    except Exception:
+        has_ytdlp_mod = False
+    ffmpeg_exe = get_ffmpeg_exe()
+    node_exe = shutil.which("node")
+    return {
+        "yt_dlp": bool(ytdlp_bin or has_ytdlp_mod),
+        "yt_dlp_cmd": [ytdlp_bin] if ytdlp_bin else [sys.executable, "-m", "yt_dlp"],
+        "ffmpeg": bool(ffmpeg_exe),
+        "ffmpeg_exe": ffmpeg_exe,
+        "node_exe": node_exe,
+    }
+
+
+def clean_ytdlp_error(text: str) -> str:
+    lines = [
+        ln.strip()
+        for ln in (text or "").splitlines()
+        if ln.strip() and "Deprecated Feature: Support for Python version 3.10" not in ln
+    ]
+    return "\n".join(lines)[:280] or "Download failed."
+
+
+def fetch_tiktok_info(url: str) -> dict[str, Any]:
+    caps = get_media_capabilities()
+    if not caps["yt_dlp"]:
+        raise RuntimeError("MISSING_YTDLP")
+
+    cmd = [*caps["yt_dlp_cmd"], "--dump-single-json", "--no-warnings", "--no-playlist"]
+    if caps.get("node_exe"):
+        cmd.extend(["--js-runtimes", "node"])
+    cmd.append(url)
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    if proc.returncode != 0:
+        raise RuntimeError(clean_ytdlp_error(proc.stderr or proc.stdout or "Failed to fetch media info."))
+
+    data = json.loads(proc.stdout)
+    by_height: dict[int, dict[str, Any]] = {}
+    for f in data.get("formats") or []:
+        if not isinstance(f, dict):
+            continue
+        vcodec = f.get("vcodec") or "none"
+        if vcodec == "none":
+            continue
+        height = f.get("height")
+        width = f.get("width")
+        if not isinstance(height, int) or height <= 0:
+            continue
+        has_width = isinstance(width, int) and width > 0
+        filesize = f.get("filesize") or f.get("filesize_approx") or 0
+        is_h264 = str(vcodec).startswith("avc1") or str(vcodec).startswith("h264")
+        has_audio = (f.get("acodec") or "none") != "none"
+        score = (1 if is_h264 else 0, 1 if has_audio else 0, int(f.get("tbr") or 0), int(filesize or 0))
+        prev = by_height.get(height)
+        if prev is None or score > prev["_score"]:
+            label = f"{width}×{height}" if has_width else f"{height}p"
+            by_height[height] = {
+                "width": width if has_width else 0,
+                "height": height,
+                "label": label,
+                "filesize": int(filesize or 0),
+                "_score": score,
+            }
+
+    qualities = [
+        {"width": v["width"], "height": v["height"], "label": v["label"], "filesize": v["filesize"]}
+        for v in sorted(by_height.values(), key=lambda x: x["height"])
+    ]
+    if not qualities:
+        w = data.get("width") or 0
+        h = data.get("height") or 0
+        label = f"{w}×{h}" if (w and h) else (f"{h}p" if h else "Source px")
+        qualities = [{"width": int(w or 0), "height": int(h or 0), "label": label, "filesize": 0}]
+
+    return {
+        "platform": detect_media_platform(url) or "tiktok",
+        "title": data.get("title") or data.get("description") or "Media video",
+        "uploader": data.get("uploader") or data.get("creator") or data.get("channel") or "Unknown creator",
+        "duration": data.get("duration") or 0,
+        "thumbnail": data.get("thumbnail") or "",
+        "url": url,
+        "ffmpeg": caps["ffmpeg"],
+        "qualities": qualities,
+    }
+
+
+def download_media(url: str, fmt: str, max_height: int = 0) -> tuple[bytes, str, str]:
+    caps = get_media_capabilities()
+    if not caps["yt_dlp"]:
+        raise RuntimeError("MISSING_YTDLP")
+    ffmpeg_exe = caps.get("ffmpeg_exe")
+    platform = detect_media_platform(url) or "media"
+
+    with tempfile.TemporaryDirectory(prefix="hookbench_") as tmpdir:
+        out_tmpl = os.path.join(tmpdir, "%(id)s.%(ext)s")
+        if fmt == "mp3" and platform == "youtube":
+            # YouTube's audio-only stream contains the full audio track and downloads much faster.
+            format_spec = "bestaudio/best"
+        elif fmt == "mp4" and max_height > 0:
+            hf = f"[height<={max_height}]"
+            format_spec = (
+                f"best{hf}[vcodec^=avc1][acodec!=none][ext=mp4]/"
+                f"best{hf}[ext=mp4][acodec!=none]/"
+                f"bv*{hf}[ext=mp4]+ba[ext=m4a]/"
+                f"bv*{hf}+ba/"
+                f"best{hf}[ext=mp4]/best{hf}/best"
+            )
+        else:
+            format_spec = (
+                "best[vcodec^=avc1][acodec!=none][ext=mp4]/"
+                "best[ext=mp4][acodec!=none]/"
+                "bv*[ext=mp4]+ba[ext=m4a]/"
+                "bv*+ba/"
+                "best[ext=mp4]/best"
+            )
+
+        # For TikTok MP3, download the full video stream first so MP3 includes voiceover + SFX + music.
+        cmd = [
+            *caps["yt_dlp_cmd"],
+            "--no-warnings",
+            "--no-playlist",
+            "-f",
+            format_spec,
+            "-o",
+            out_tmpl,
+        ]
+        if fmt == "mp4":
+            cmd.extend(["--merge-output-format", "mp4"])
+        if ffmpeg_exe:
+            cmd.extend(["--ffmpeg-location", ffmpeg_exe])
+        if caps.get("node_exe"):
+            cmd.extend(["--js-runtimes", "node"])
+        cmd.append(url)
+
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+        if proc.returncode != 0:
+            raise RuntimeError(clean_ytdlp_error(proc.stderr or proc.stdout or "Download failed."))
+
+        files = [f for f in Path(tmpdir).iterdir() if f.is_file() and f.suffix.lower() not in (".part", ".ytdl")]
+        if not files:
+            raise RuntimeError("No output file produced by yt-dlp.")
+
+        target = max(files, key=lambda p: p.stat().st_size)
+
+        if fmt == "mp3":
+            if not ffmpeg_exe:
+                raise RuntimeError("ffmpeg is required to extract full MP3 audio from video.")
+            mp3_path = Path(tmpdir) / f"{target.stem}_full.mp3"
+            ff_cmd = [
+                ffmpeg_exe,
+                "-y",
+                "-i",
+                str(target),
+                "-vn",
+                "-acodec",
+                "libmp3lame",
+                "-q:a",
+                "2",
+                str(mp3_path),
+            ]
+            ff_proc = subprocess.run(ff_cmd, capture_output=True, text=True, timeout=180)
+            if ff_proc.returncode != 0 or not mp3_path.is_file():
+                err = (ff_proc.stderr or ff_proc.stdout or "MP3 conversion failed.").strip()
+                raise RuntimeError(err[:280])
+            raw = mp3_path.read_bytes()
+            fname = safe_filename(f"{platform}_{target.stem}", "mp3")
+            return raw, fname, "audio/mpeg"
+
+        # Ensure MP4 is universally playable (H.264 yuv420p + AAC + faststart)
+        if ffmpeg_exe:
+            probe = subprocess.run([ffmpeg_exe, "-i", str(target)], capture_output=True, text=True, timeout=20)
+            info_text = (probe.stderr or "") + (probe.stdout or "")
+            has_h264 = "Video: h264" in info_text
+            has_aac = "Audio: aac" in info_text
+            is_mp4 = target.suffix.lower() == ".mp4"
+            if not (has_h264 and is_mp4 and (has_aac or "Audio:" not in info_text)):
+                fixed_path = Path(tmpdir) / f"{target.stem}_h264.mp4"
+                ff_cmd = [
+                    ffmpeg_exe,
+                    "-y",
+                    "-i",
+                    str(target),
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "veryfast",
+                    "-crf",
+                    "22",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "192k",
+                    "-movflags",
+                    "+faststart",
+                    str(fixed_path),
+                ]
+                ff_proc = subprocess.run(ff_cmd, capture_output=True, text=True, timeout=180)
+                if ff_proc.returncode == 0 and fixed_path.is_file():
+                    target = fixed_path
+
+        raw = target.read_bytes()
+        ext = target.suffix.lower().lstrip(".") or "mp4"
+        fname = safe_filename(f"{platform}_{target.stem}", ext)
+        mime_map = {
+            "mp4": "video/mp4",
+            "webm": "video/webm",
+        }
+        mime = mime_map.get(ext, "application/octet-stream")
+        return raw, fname, mime
+
+
+def extract_json(text: str) -> dict[str, Any]:
+    cleaned = text.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+        cleaned = re.sub(r"\s*```$", "", cleaned)
+    return json.loads(cleaned)
+
+
+def normalize_result(result: dict[str, Any], hook: str, platform_key: str, model: str, provider: str) -> dict[str, Any]:
+    total = max(0, min(100, int(round(float(result.get("total", 0))))))
+    result["total"] = total
+    result["grade"] = score_to_grade(total)
+    result["source"] = "ai"
+    result["provider"] = provider
+    result["model"] = model
+    result["text"] = hook
+    result["platform"] = platform_key
+    result["wc"] = len(hook.split())
+    return result
+
+
+def call_openai(hook: str, platform_key: str, cfg: dict[str, Any]) -> dict[str, Any]:
+    if not cfg["api_key"]:
+        raise RuntimeError("MISSING_KEY")
+
+    url = f"{cfg['base_url']}/chat/completions"
+    payload = {
+        "model": cfg["model"],
+        "temperature": 0.4,
+        "response_format": {"type": "json_object"},
+        "messages": [
+            {"role": "system", "content": "You are an expert social media hook critic. Respond strictly with valid JSON."},
+            {"role": "user", "content": build_prompt(hook, platform_key)},
+        ],
+    }
+
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {cfg['api_key']}",
+            "User-Agent": "HookBench/1.0",
+        },
+        method="POST",
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=45) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"API error ({exc.code}): {detail[:300]}") from exc
+    except urllib.error.URLError as exc:
+        raise RuntimeError(f"Network error contacting API: {exc.reason}") from exc
+
+    choices = body.get("choices") or []
+    if not choices:
+        raise RuntimeError("API returned no choices.")
+    content = (choices[0].get("message") or {}).get("content", "")
+    if not content:
+        raise RuntimeError("API returned empty message content.")
+
+    result = extract_json(content)
+    return normalize_result(result, hook, platform_key, cfg["model"], "openai")
+
+
+def call_gemini(hook: str, platform_key: str, cfg: dict[str, Any]) -> dict[str, Any]:
+    if not cfg["api_key"]:
+        raise RuntimeError("MISSING_KEY")
+
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{cfg['model']}:generateContent"
+    payload = {
+        "contents": [{"parts": [{"text": build_prompt(hook, platform_key)}]}],
+        "generationConfig": {
+            "temperature": 0.4,
+            "responseMimeType": "application/json",
+            "responseSchema": GEMINI_RESPONSE_SCHEMA,
+        },
+    }
+
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "x-goog-api-key": cfg["api_key"],
+        },
+        method="POST",
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=45) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"Gemini API error ({exc.code}): {detail[:300]}") from exc
+    except urllib.error.URLError as exc:
+        raise RuntimeError(f"Network error contacting Gemini API: {exc.reason}") from exc
+
+    candidates = body.get("candidates") or []
+    if not candidates:
+        raise RuntimeError("Gemini returned no candidates.")
+    parts = (candidates[0].get("content") or {}).get("parts") or []
+    if not parts or "text" not in parts[0]:
+        raise RuntimeError("Gemini response missing text payload.")
+
+    result = extract_json(parts[0]["text"])
+    return normalize_result(result, hook, platform_key, cfg["model"], "gemini")
+
+
+class HookBenchHandler(SimpleHTTPRequestHandler):
+    def _send_json(self, status: int, data: dict[str, Any]) -> None:
+        raw = json.dumps(data).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_GET(self) -> None:
+        route = self.path.split("?", 1)[0]
+        if route == "/api/status":
+            cfg = get_config()
+            models = GEMINI_MODELS if cfg["provider"] == "gemini" else OPENAI_MODELS
+            if cfg["model"] not in models:
+                models = [cfg["model"], *models]
+            self._send_json(
+                200,
+                {
+                    "configured": cfg["configured"],
+                    "provider": cfg["provider"],
+                    "model": cfg["model"],
+                    "models": models,
+                },
+            )
+            return
+        if route == "/api/media/status":
+            caps = get_media_capabilities()
+            self._send_json(200, {"yt_dlp": caps["yt_dlp"], "ffmpeg": caps["ffmpeg"]})
+            return
+        super().do_GET()
+
+    def do_POST(self) -> None:
+        route = self.path.split("?", 1)[0]
+        if route not in ("/api/rate", "/api/script/questions", "/api/script/generate", "/api/script/review", "/api/media/info", "/api/media/download"):
+            self._send_json(404, {"error": "Not found"})
+            return
+
+        cfg = get_config()
+        try:
+            content_length = int(self.headers.get("Content-Length", "0"))
+            raw_body = self.rfile.read(content_length) if content_length > 0 else b"{}"
+            payload = json.loads(raw_body.decode("utf-8"))
+        except Exception:
+            self._send_json(400, {"error": "Invalid JSON body"})
+            return
+
+        requested_model = str(payload.get("model", "")).strip()
+        allowed_models = GEMINI_MODELS if cfg["provider"] == "gemini" else OPENAI_MODELS
+        if requested_model and (requested_model in allowed_models or re.fullmatch(r"[a-zA-Z0-9._-]{2,64}", requested_model)):
+            cfg = {**cfg, "model": requested_model}
+
+        if route == "/api/media/info":
+            url = str(payload.get("url", "")).strip()
+            if not is_valid_media_url(url):
+                self._send_json(400, {"error": "Please enter a valid TikTok or YouTube URL."})
+                return
+            try:
+                info = fetch_tiktok_info(url)
+                self._send_json(200, info)
+            except RuntimeError as exc:
+                if str(exc) == "MISSING_YTDLP":
+                    self._send_json(503, {"error": "yt-dlp is not installed on the server. Run: pip install yt-dlp", "code": "MISSING_YTDLP"})
+                    return
+                self._send_json(502, {"error": str(exc), "code": "MEDIA_ERROR"})
+            except Exception as exc:
+                self._send_json(500, {"error": f"Failed to inspect URL: {exc}", "code": "MEDIA_ERROR"})
+            return
+
+        if route == "/api/media/download":
+            url = str(payload.get("url", "")).strip()
+            fmt = str(payload.get("format", "mp4")).strip().lower()
+            try:
+                max_height = max(0, int(payload.get("max_height") or 0))
+            except (TypeError, ValueError):
+                max_height = 0
+            if fmt not in ("mp4", "mp3"):
+                fmt = "mp4"
+            if not is_valid_media_url(url):
+                self._send_json(400, {"error": "Please enter a valid TikTok or YouTube URL."})
+                return
+            try:
+                raw, fname, mime = download_media(url, fmt, max_height=max_height)
+                self.send_response(200)
+                self.send_header("Content-Type", mime)
+                self.send_header("Content-Length", str(len(raw)))
+                self.send_header("Content-Disposition", f'attachment; filename="{fname}"')
+                self.send_header("X-Filename", fname)
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(raw)
+            except RuntimeError as exc:
+                if str(exc) == "MISSING_YTDLP":
+                    self._send_json(503, {"error": "yt-dlp is not installed on the server. Run: pip install yt-dlp", "code": "MISSING_YTDLP"})
+                    return
+                self._send_json(502, {"error": str(exc), "code": "MEDIA_ERROR"})
+            except Exception as exc:
+                self._send_json(500, {"error": f"Download failed: {exc}", "code": "MEDIA_ERROR"})
+            return
+
+        if route == "/api/script/questions":
+            topic = str(payload.get("topic", "")).strip()
+            platform = str(payload.get("platform", "tiktok")).strip().lower()
+            inspiration = str(payload.get("inspiration", "")).strip()[:2500]
+            if not topic:
+                self._send_json(400, {"error": "Topic is required before generating follow-up questions."})
+                return
+            if platform not in PLATFORM_LABELS:
+                platform = "tiktok"
+            try:
+                res = call_llm_json(
+                    "You are an expert short-form video strategist. Respond strictly with valid JSON.",
+                    build_script_questions_prompt(topic, platform, inspiration),
+                    cfg,
+                )
+                res["model"] = cfg["model"]
+                res["provider"] = cfg["provider"]
+                self._send_json(200, res)
+            except RuntimeError as exc:
+                code = "MISSING_KEY" if str(exc) == "MISSING_KEY" else "UPSTREAM_ERROR"
+                status = 503 if code == "MISSING_KEY" else 502
+                self._send_json(status, {"error": str(exc), "code": code})
+            except Exception as exc:
+                self._send_json(500, {"error": f"Failed to parse AI response: {exc}", "code": "PARSE_ERROR"})
+            return
+
+        if route == "/api/script/review":
+            script = str(payload.get("script", "")).strip()
+            platform = str(payload.get("platform", "tiktok")).strip().lower()
+            goal = str(payload.get("goal", "")).strip()[:200]
+            if not script:
+                self._send_json(400, {"error": "Paste your script to review it."})
+                return
+            if len(script) > 5000:
+                self._send_json(400, {"error": "Script must be 5,000 characters or fewer."})
+                return
+            if platform not in PLATFORM_LABELS:
+                platform = "tiktok"
+            try:
+                res = call_llm_json(
+                    "You are an expert short-form video retention reviewer and editor. Respond strictly with valid JSON.",
+                    build_script_review_prompt(script, platform, goal),
+                    cfg,
+                    timeout=65,
+                )
+                rev = res.get("review") or {}
+                total = max(0, min(100, int(round(float(rev.get("total", 0))))))
+                rev["total"] = total
+                rev["grade"] = score_to_grade(total)
+                res["review"] = rev
+                res["model"] = cfg["model"]
+                res["provider"] = cfg["provider"]
+                res["platform"] = platform
+                self._send_json(200, res)
+            except RuntimeError as exc:
+                code = "MISSING_KEY" if str(exc) == "MISSING_KEY" else "UPSTREAM_ERROR"
+                status = 503 if code == "MISSING_KEY" else 502
+                self._send_json(status, {"error": str(exc), "code": code})
+            except Exception as exc:
+                self._send_json(500, {"error": f"Failed to parse AI response: {exc}", "code": "PARSE_ERROR"})
+            return
+
+        if route == "/api/script/generate":
+            topic = str(payload.get("topic", "")).strip()
+            if not topic:
+                self._send_json(400, {"error": "Topic is required to generate a script."})
+                return
+            platform = str(payload.get("platform", "tiktok")).strip().lower()
+            if platform not in PLATFORM_LABELS:
+                platform = "tiktok"
+            data = {
+                "topic": topic[:600],
+                "audience": str(payload.get("audience", "")).strip()[:300],
+                "goal": str(payload.get("goal", "")).strip()[:200],
+                "platform": platform,
+                "length": str(payload.get("length", "30–60s")).strip()[:40],
+                "tone": str(payload.get("tone", "Punchy & direct")).strip()[:60],
+                "inspiration": str(payload.get("inspiration", "")).strip()[:3500],
+                "inspiration_mode": str(payload.get("inspiration_mode", "structure")).strip()[:40],
+                "answers": payload.get("answers") if isinstance(payload.get("answers"), list) else [],
+            }
+            try:
+                res = call_llm_json(
+                    "You are an expert short-form video scriptwriter and retention reviewer. Respond strictly with valid JSON.",
+                    build_script_generate_prompt(data),
+                    cfg,
+                    timeout=65,
+                )
+                rev = res.get("review") or {}
+                total = max(0, min(100, int(round(float(rev.get("total", 0))))))
+                rev["total"] = total
+                rev["grade"] = score_to_grade(total)
+                res["review"] = rev
+                res["model"] = cfg["model"]
+                res["provider"] = cfg["provider"]
+                res["platform"] = platform
+                self._send_json(200, res)
+            except RuntimeError as exc:
+                code = "MISSING_KEY" if str(exc) == "MISSING_KEY" else "UPSTREAM_ERROR"
+                status = 503 if code == "MISSING_KEY" else 502
+                self._send_json(status, {"error": str(exc), "code": code})
+            except Exception as exc:
+                self._send_json(500, {"error": f"Failed to parse AI response: {exc}", "code": "PARSE_ERROR"})
+            return
+
+        hook = str(payload.get("hook", "")).strip()
+        platform = str(payload.get("platform", "tiktok")).strip().lower()
+        if not hook:
+            self._send_json(400, {"error": "Hook text is required"})
+            return
+        if len(hook) > 500:
+            self._send_json(400, {"error": "Hook text must be 500 characters or fewer"})
+            return
+        if platform not in PLATFORM_LABELS:
+            platform = "tiktok"
+
+        try:
+            if cfg["provider"] == "gemini":
+                result = call_gemini(hook, platform, cfg)
+            else:
+                result = call_openai(hook, platform, cfg)
+        except RuntimeError as exc:
+            if str(exc) == "MISSING_KEY":
+                self._send_json(
+                    503,
+                    {
+                        "error": "API key is not set in .env.",
+                        "code": "MISSING_KEY",
+                    },
+                )
+                return
+            self._send_json(502, {"error": str(exc), "code": "UPSTREAM_ERROR"})
+            return
+        except Exception as exc:
+            self._send_json(500, {"error": f"Failed to parse AI response: {exc}", "code": "PARSE_ERROR"})
+            return
+
+        self._send_json(200, result)
+
+    def log_message(self, format: str, *args: Any) -> None:
+        sys.stdout.write(f"[HookBench] {self.address_string()} - {format % args}\n")
+        sys.stdout.flush()
+
+
+def main() -> None:
+    cfg = get_config()
+    port = int(os.environ.get("PORT", "8080"))
+    handler = partial(HookBenchHandler, directory=str(ROOT_DIR))
+    server = ThreadingHTTPServer(("127.0.0.1", port), handler)
+    print(f"HookBench running at http://localhost:{port}")
+    print(
+        f"Provider: {cfg['provider']} | model: {cfg['model']} | "
+        f"key: {'configured' if cfg['configured'] else 'NOT SET'}"
+    )
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nShutting down HookBench server.")
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

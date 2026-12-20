@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HookBench — AI Social Media Hook Analyzer</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Onest:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2c1 4 4 6.5 4 10.5a4 4 0 1 1-8 0c0-1.9.8-3.6 2-5.1.1 1.4.8 2.4 1.7 2.9-.3-2.6.1-5.6.3-8.3Z"></path>
+          </svg>
+        </div>
+        <div class="brand-name">HOOKBENCH <span class="brand-ai">AI</span></div>
+      </div>
+
+      <nav class="mode-switch" aria-label="Tool mode">
+        <button class="mode-tab active" data-mode="hook" type="button">Hook Analyzer</button>
+        <button class="mode-tab" data-mode="script" type="button">Script Maker &amp; Reviewer</button>
+        <button class="mode-tab" data-mode="download" type="button">Downloader</button>
+      </nav>
+
+      <div class="topbar-meta">
+        <div class="model-select-wrap" title="Choose AI model">
+          <select id="modelSelect" class="model-select" aria-label="AI model">
+            <option value="gpt-6.3-astra">gpt-6.3-astra</option>
+          </select>
+        </div>
+        <span id="apiStatusPill" class="pill-subtle pill-status">Checking AI API...</span>
+        <button id="clearHistoryBtn" class="btn-ghost" type="button" title="Clear saved history">Clear history</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="hookView">
+    <section class="hero">
+      <div class="eyebrow-pill">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"></path>
+        </svg>
+        <span>Free hook scoring tool</span>
+      </div>
+      <h1>Hook <span>Analyzer</span></h1>
+      <p class="hero-lead">Paste your opening line for TikTok, Reels, Shorts, X, or LinkedIn. Get a calibrated 0–100 score, exact phrase highlights, and ready-to-post rewrites.</p>
+    </section>
+
+    <!-- Composer Card -->
+    <section class="composer-tray" aria-label="Hook editor">
+      <div class="composer-box">
+        <textarea
+          id="hookInput"
+          placeholder="Paste your opening hook here... e.g. I spent $400 testing editing apps so you don't have to—only one worked."
+          rows="3"
+          maxlength="400"
+          spellcheck="true"
+        ></textarea>
+
+        <div class="composer-stats">
+          <span id="wordCount">0 words</span>
+          <span class="dot">·</span>
+          <span id="charCount">0 / 400 chars</span>
+          <span class="dot">·</span>
+          <span id="readTime">0.0s spoken</span>
+          <span id="windowBadge" class="window-badge">Ideal: 6–15 words</span>
+        </div>
+
+        <div class="composer-bar">
+          <div class="composer-controls">
+            <div class="platform-row" role="tablist" aria-label="Target platform">
+              <button class="platform-pill active" data-platform="tiktok" role="tab" aria-selected="true" type="button">TikTok</button>
+              <button class="platform-pill" data-platform="reels" role="tab" aria-selected="false" type="button">Reels</button>
+              <button class="platform-pill" data-platform="shorts" role="tab" aria-selected="false" type="button">Shorts</button>
+              <button class="platform-pill" data-platform="x" role="tab" aria-selected="false" type="button">X</button>
+              <button class="platform-pill" data-platform="linkedin" role="tab" aria-selected="false" type="button">LinkedIn</button>
+            </div>
+
+            <label class="toggle-wrap" title="Instant local heuristic preview while typing">
+              <input id="liveToggle" type="checkbox" />
+              <span class="toggle-track"></span>
+              <span class="toggle-label">Live preview</span>
+            </label>
+          </div>
+
+          <button id="analyzeBtn" class="btn-primary" type="button">
+            <span>Analyze hook</span>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5 12h14"></path>
+              <path d="m12 5 7 7-7 7"></path>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <div class="examples-row">
+      <span class="examples-label">Try:</span>
+      <button class="example-chip" type="button" data-hook="I tried waking up at 5 AM for 30 days—here's why it wrecked my productivity instead of fixing it.">Contrarian</button>
+      <button class="example-chip" type="button" data-hook="Hey guys welcome back to my channel, today I'm going to show you some cool tips about video editing.">Weak intro</button>
+      <button class="example-chip" type="button" data-hook="Stop using hashtags wrong. These 3 settings doubled my reach in 7 days.">Direct + Proof</button>
+      <button class="example-chip" type="button" data-hook="Nobody talks about the $200 mistake almost every beginner makes on their first client call.">Curiosity + Stakes</button>
+    </div>
+
+    <!-- Results Card -->
+    <section class="card results-card" aria-label="Hook score results">
+      <div id="emptyState" class="empty-state">
+        <div class="empty-icon" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 3v18h18"></path>
+            <path d="m19 9-5 5-4-4-3 3"></path>
+          </svg>
+        </div>
+        <h3>Ready to analyze your hook</h3>
+        <p>Paste an opening line above or click a <strong>Try</strong> example to get your score, phrase highlights, and AI rewrites.</p>
+      </div>
+
+      <div id="resultsBody" class="results-body hidden">
+        <div class="score-hero">
+          <div class="ring-wrap">
+            <svg class="score-ring" viewBox="0 0 120 120" aria-hidden="true">
+              <circle class="ring-bg" cx="60" cy="60" r="50"></circle>
+              <circle id="ringProgress" class="ring-progress" cx="60" cy="60" r="50"></circle>
+            </svg>
+            <div class="ring-center">
+              <span id="totalScore" class="score-num">0</span>
+              <span class="score-denom">/ 100</span>
+            </div>
+          </div>
+
+          <div class="verdict-block">
+            <div class="verdict-top">
+              <span id="gradeBadge" class="grade-badge">—</span>
+              <span id="verdictLabel" class="verdict-label">Scroll-Stopper</span>
+              <span id="sourceBadge" class="source-badge">AI</span>
+              <span id="platformTag" class="platform-tag">TikTok</span>
+            </div>
+            <div id="apiNotice" class="api-notice hidden" role="alert"></div>
+            <p id="verdictSummary" class="verdict-summary"></p>
+            <div class="verdict-actions">
+              <button id="copyHookBtn" class="btn-secondary" type="button">Copy hook</button>
+              <button id="saveSnapshotBtn" class="btn-secondary" type="button">Save to history</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="annotated-block">
+          <div class="subhead">
+            <h3>Annotated preview</h3>
+            <div class="legend">
+              <span class="legend-item"><i class="swatch swatch-good"></i>Power / Signal</span>
+              <span class="legend-item"><i class="swatch swatch-bad"></i>Filler / Cliché</span>
+              <span class="legend-item"><i class="swatch swatch-num"></i>Specificity</span>
+            </div>
+          </div>
+          <div id="annotatedText" class="annotated-text"></div>
+        </div>
+
+        <div class="metrics-block">
+          <h3>Score breakdown</h3>
+          <div id="metricsGrid" class="metrics-grid"></div>
+        </div>
+
+        <div class="signals-block">
+          <h3>What worked &amp; what dragged it down</h3>
+          <ul id="signalsList" class="signals-list"></ul>
+        </div>
+
+        <div class="rewrites-block">
+          <div class="subhead">
+            <h3>Rewrite angles</h3>
+            <span class="mono-muted">Click any to test</span>
+          </div>
+          <div id="rewritesList" class="rewrites-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- History Section -->
+    <section class="card history-card" aria-label="Rated hook history">
+      <div class="section-head">
+        <div>
+          <h2>Saved iterations</h2>
+          <p class="section-sub">Compare drafts side by side. Click any saved hook to load it back into the analyzer.</p>
+        </div>
+        <span id="historyCount" class="mono-muted">0 saved</span>
+      </div>
+      <div id="historyList" class="history-list">
+        <div class="history-empty">No saved hooks yet. Analyze a hook and click <strong>Save to history</strong> to track iterations.</div>
+      </div>
+    </section>
+    </div>
+
+    <!-- Script Reviewer & Builder View -->
+    <div id="scriptView" class="hidden">
+      <section class="hero">
+        <div class="eyebrow-pill">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+            <path d="M14 2v6h6"></path>
+            <path d="M16 13H8"></path>
+            <path d="M16 17H8"></path>
+            <path d="M10 9H8"></path>
+          </svg>
+          <span>Guided Q&amp;A script builder</span>
+        </div>
+        <h1>Script <span>Maker &amp; Reviewer</span></h1>
+        <p class="hero-lead">Build a script from scratch with guided Q&amp;A and an optional inspiration script—or paste your own draft for a brutal retention review and rewrite.</p>
+        <div class="submode-switch" role="tablist" aria-label="Script mode">
+          <button class="submode-tab active" data-script-mode="maker" type="button">Script Maker</button>
+          <button class="submode-tab" data-script-mode="reviewer" type="button">Script Reviewer</button>
+        </div>
+      </section>
+
+      <section id="scriptMakerTray" class="composer-tray" aria-label="Script maker questions">
+        <div class="composer-box script-form">
+          <div class="q-grid">
+            <div class="q-block q-full">
+              <label class="q-label" for="scriptTopic">
+                <span class="q-step">01</span>
+                What is your video about?
+                <span class="q-req">Required</span>
+              </label>
+              <textarea id="scriptTopic" class="q-input" rows="2" placeholder="e.g. 3 free editing tricks that make talking-head videos look way more expensive."></textarea>
+            </div>
+
+            <div class="q-block">
+              <label class="q-label" for="scriptAudience">
+                <span class="q-step">02</span>
+                Who is watching &amp; what hurts?
+              </label>
+              <input id="scriptAudience" class="q-input" type="text" placeholder="e.g. Beginner creators stuck under 500 views" />
+            </div>
+
+            <div class="q-block">
+              <label class="q-label" for="scriptGoal">
+                <span class="q-step">03</span>
+                Goal / CTA
+              </label>
+              <input id="scriptGoal" class="q-input" type="text" placeholder="e.g. Comment 'EDIT' for the checklist" />
+              <div class="mini-pills" data-target="scriptGoal">
+                <button type="button" class="mini-pill" data-val="Follow for more tips">Follow</button>
+                <button type="button" class="mini-pill" data-val="Comment keyword for link">Comment CTA</button>
+                <button type="button" class="mini-pill" data-val="Save this for your next post">Save</button>
+                <button type="button" class="mini-pill" data-val="Click link in bio">Link in bio</button>
+              </div>
+            </div>
+
+            <div class="q-block q-full">
+              <div class="q-label">
+                <span class="q-step">04</span>
+                Platform, length &amp; tone
+              </div>
+              <div class="script-options-row">
+                <select id="scriptPlatform" class="q-select" aria-label="Script platform">
+                  <option value="tiktok">TikTok</option>
+                  <option value="reels">Instagram Reels</option>
+                  <option value="shorts">YouTube Shorts</option>
+                  <option value="x">X / Thread</option>
+                  <option value="linkedin">LinkedIn</option>
+                </select>
+                <select id="scriptLength" class="q-select" aria-label="Target length">
+                  <option value="15–30s">15–30s (punchy)</option>
+                  <option value="30–60s" selected>30–60s (standard)</option>
+                  <option value="60–90s">60–90s (deep dive)</option>
+                </select>
+                <select id="scriptTone" class="q-select" aria-label="Script tone">
+                  <option value="Punchy & direct" selected>Punchy &amp; direct</option>
+                  <option value="Storytelling">Storytelling</option>
+                  <option value="Contrarian & bold">Contrarian &amp; bold</option>
+                  <option value="Calm & expert">Calm &amp; expert</option>
+                  <option value="Fast & high-energy">Fast &amp; high-energy</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="q-block q-full inspiration-block">
+              <div class="inspiration-head">
+                <label class="q-label" for="scriptInspiration">
+                  <span class="q-step">05</span>
+                  Inspiration script
+                  <span class="q-opt">Optional</span>
+                </label>
+                <select id="inspirationMode" class="q-select q-select-sm" aria-label="How to use inspiration script">
+                  <option value="structure" selected>Match structure &amp; pacing</option>
+                  <option value="tone">Match tone &amp; rhythm</option>
+                  <option value="remix">Remix &amp; beat this script</option>
+                </select>
+              </div>
+              <textarea id="scriptInspiration" class="q-input q-mono" rows="3" placeholder="Paste a viral script you love (or your rough draft) as inspiration. We'll borrow its pacing &amp; structure—never copy its words verbatim."></textarea>
+            </div>
+          </div>
+
+          <div id="followupSection" class="followup-section hidden">
+            <div class="followup-head">
+              <h3>AI follow-up questions</h3>
+              <span class="mono-muted">Answer what helps, then generate</span>
+            </div>
+            <div id="followupList" class="followup-list"></div>
+          </div>
+
+          <div id="scriptError" class="api-notice hidden" role="alert"></div>
+
+          <div class="composer-bar script-bar">
+            <button id="askQuestionsBtn" class="btn-secondary" type="button">
+              Ask me 3 questions
+            </button>
+            <button id="generateScriptBtn" class="btn-primary" type="button">
+              <span>Generate &amp; review script</span>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M5 12h14"></path>
+                <path d="m12 5 7 7-7 7"></path>
+              </svg>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section id="scriptReviewerTray" class="composer-tray hidden" aria-label="Review an existing script">
+        <div class="composer-box script-form">
+          <div class="q-grid">
+            <div class="q-block q-full">
+              <label class="q-label" for="reviewScriptInput">
+                <span class="q-step">SCRIPT</span>
+                Paste your existing script
+                <span class="q-req">Required</span>
+              </label>
+              <textarea id="reviewScriptInput" class="q-input q-mono" rows="7" placeholder="Paste your draft script here—we'll score it 0–100 on retention, flag weak lines, and write a tighter improved version."></textarea>
+            </div>
+            <div class="q-block">
+              <label class="q-label" for="reviewPlatform">Platform</label>
+              <select id="reviewPlatform" class="q-select" aria-label="Review platform">
+                <option value="tiktok">TikTok</option>
+                <option value="reels">Instagram Reels</option>
+                <option value="shorts">YouTube Shorts</option>
+                <option value="x">X / Thread</option>
+                <option value="linkedin">LinkedIn</option>
+              </select>
+            </div>
+            <div class="q-block">
+              <label class="q-label" for="reviewGoal">Goal / CTA <span class="q-opt">Optional</span></label>
+              <input id="reviewGoal" class="q-input" type="text" placeholder="e.g. Maximize watch time &amp; saves" />
+            </div>
+          </div>
+
+          <div id="reviewError" class="api-notice hidden" role="alert"></div>
+
+          <div class="composer-bar script-bar" style="justify-content:flex-end">
+            <button id="reviewScriptBtn" class="btn-primary" type="button">
+              <span>Review my script</span>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M5 12h14"></path>
+                <path d="m12 5 7 7-7 7"></path>
+              </svg>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section id="scriptResultCard" class="card script-result-card hidden" aria-label="Generated script and review">
+        <div class="script-result-head">
+          <div>
+            <div class="script-meta-row">
+              <span id="scriptSourceBadge" class="source-badge ai">AI</span>
+              <span id="scriptTimeBadge" class="platform-tag">~35s spoken</span>
+            </div>
+            <h2 id="scriptTitle" class="script-title">Untitled Script</h2>
+          </div>
+          <div class="verdict-actions">
+            <button id="sendHookBtn" class="btn-secondary" type="button">Analyze hook →</button>
+            <button id="copyScriptBtn" class="btn-primary" type="button">Copy script</button>
+          </div>
+        </div>
+
+        <div class="script-beats" id="scriptBeats"></div>
+
+        <div class="script-review-box">
+          <div class="score-hero script-score-hero">
+            <div class="ring-wrap">
+              <svg class="score-ring" viewBox="0 0 120 120" aria-hidden="true">
+                <circle class="ring-bg" cx="60" cy="60" r="50"></circle>
+                <circle id="scriptRingProgress" class="ring-progress" cx="60" cy="60" r="50"></circle>
+              </svg>
+              <div class="ring-center">
+                <span id="scriptTotalScore" class="score-num">0</span>
+                <span class="score-denom">/ 100</span>
+              </div>
+            </div>
+            <div class="verdict-block">
+              <div class="verdict-top">
+                <span id="scriptGradeBadge" class="grade-badge">—</span>
+                <span id="scriptVerdictLabel" class="verdict-label">Strong Script</span>
+              </div>
+              <p id="scriptVerdictSummary" class="verdict-summary"></p>
+            </div>
+          </div>
+
+          <div id="scriptMetricsGrid" class="metrics-grid script-metrics-grid"></div>
+
+          <div class="signals-block">
+            <h3>Delivery &amp; editing notes</h3>
+            <ul id="scriptNotesList" class="signals-list"></ul>
+          </div>
+
+          <div id="inspirationNotesBlock" class="signals-block hidden">
+            <h3>Borrowed from your inspiration script</h3>
+            <ul id="inspirationNotesList" class="signals-list"></ul>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- TikTok & YouTube MP4 / MP3 Downloader View -->
+    <div id="downloadView" class="hidden">
+      <section class="hero">
+        <div class="eyebrow-pill">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>
+          <span>TikTok &amp; YouTube downloader</span>
+        </div>
+        <h1>Media <span>Downloader</span></h1>
+        <p class="hero-lead">Paste any public TikTok or YouTube link to see exact pixel resolutions and download as MP4 video or full MP3 audio.</p>
+      </section>
+
+      <section class="composer-tray" aria-label="TikTok and YouTube downloader">
+        <div class="composer-box download-box">
+          <div class="dl-source-row">
+            <label class="q-label" for="dlUrlInput" style="margin-bottom:0">
+              <span class="q-step">URL</span>
+              <span id="dlUrlLabel">TikTok video link</span>
+            </label>
+            <div class="format-row" role="tablist" aria-label="Downloader platform">
+              <button class="dl-source-pill active" data-source="tiktok" type="button">TikTok</button>
+              <button class="dl-source-pill" data-source="youtube" type="button">YouTube</button>
+            </div>
+          </div>
+          <input
+            id="dlUrlInput"
+            class="q-input dl-input"
+            type="url"
+            placeholder="https://www.tiktok.com/@username/video/..."
+            autocomplete="off"
+          />
+
+          <div id="dlQualityWrap" class="quality-wrap">
+            <div class="quality-head">
+              <label class="quality-label" for="dlQualitySlider">MP4 Quality</label>
+              <span id="dlQualityBadge" class="quality-badge">Max available</span>
+            </div>
+            <input id="dlQualitySlider" class="quality-slider" type="range" min="0" max="3" step="1" value="3" aria-label="MP4 download quality from worst to max" />
+            <div class="quality-ticks">
+              <span id="dlQualityMin">Worst</span>
+              <span id="dlQualityHint">Preview info to load exact video qualities</span>
+              <span id="dlQualityMax">Max</span>
+            </div>
+          </div>
+
+          <div id="dlError" class="api-notice hidden" role="alert"></div>
+
+          <div class="composer-bar dl-bar">
+            <div class="format-row" role="radiogroup" aria-label="Download format">
+              <button class="format-pill active" data-format="mp4" type="button">MP4 Video</button>
+              <button class="format-pill" data-format="mp3" type="button" id="mp3FormatBtn">MP3 / Audio</button>
+            </div>
+            <div class="dl-actions">
+              <button id="dlInfoBtn" class="btn-secondary" type="button">Preview info</button>
+              <button id="dlStartBtn" class="btn-primary" type="button">
+                <span>Download MP4</span>
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                  <polyline points="7 10 12 15 17 10"></polyline>
+                  <line x1="12" y1="15" x2="12" y2="3"></line>
+                </svg>
+              </button>
+            </div>
+          </div>
+          <div id="dlStatusNote" class="dl-status-note">Checking yt-dlp &amp; ffmpeg status...</div>
+        </div>
+      </section>
+
+      <section id="dlPreviewCard" class="card dl-preview-card hidden" aria-label="TikTok video preview">
+        <div class="dl-preview-inner">
+          <img id="dlThumb" class="dl-thumb hidden" alt="TikTok video thumbnail" />
+          <div class="dl-meta">
+            <div class="dl-creator-row">
+              <span id="dlUploader" class="source-badge ai">@creator</span>
+              <span id="dlDuration" class="platform-tag">0s</span>
+            </div>
+            <h3 id="dlTitle" class="dl-title">TikTok Video</h3>
+            <p class="dl-hint">Ready to download via your local server. Only download videos you have permission to save.</p>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+      <span>HookBench AI • Local proxy scoring with instant heuristic fallback</span>
+      <span class="mono-muted">Press Ctrl + Enter to analyze</span>
+    </div>
+  </footer>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
