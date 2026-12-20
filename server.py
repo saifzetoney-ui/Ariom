@@ -26,6 +26,7 @@ from typing import Any
 
 ROOT_DIR = Path(__file__).resolve().parent
 ENV_PATH = ROOT_DIR / ".env"
+LOCAL_DB_PATH = ROOT_DIR / "data" / "ariom_db.json"
 
 DEFAULT_GEMINI_MODEL = "gemini-4-helium"
 DEFAULT_OPENAI_MODEL = "gpt-6-luna"
@@ -149,6 +150,87 @@ def get_config() -> dict[str, Any]:
     }
 
 
+def get_supabase_config() -> dict[str, Any]:
+    load_dotenv(ENV_PATH)
+    url = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
+    key = (os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "") or os.environ.get("SUPABASE_ANON_KEY", "")).strip()
+    return {"url": url, "key": key, "configured": bool(url and key)}
+
+
+def supabase_request(path: str, method: str = "GET", payload: Any = None, extra_headers: dict[str, str] | None = None) -> Any:
+    sb = get_supabase_config()
+    headers = {
+        "apikey": sb["key"],
+        "Authorization": f"Bearer {sb['key']}",
+        "Content-Type": "application/json",
+    }
+    if extra_headers:
+        headers.update(extra_headers)
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    req = urllib.request.Request(f"{sb['url']}{path}", data=data, headers=headers, method=method)
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        raw = resp.read().decode("utf-8")
+        return json.loads(raw) if raw else None
+
+
+def read_local_db() -> dict[str, Any]:
+    try:
+        if LOCAL_DB_PATH.is_file():
+            return json.loads(LOCAL_DB_PATH.read_text(encoding="utf-8"))
+    except Exception:
+        pass
+    return {"profiles": {}, "history": []}
+
+
+def write_local_db(db: dict[str, Any]) -> None:
+    LOCAL_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    LOCAL_DB_PATH.write_text(json.dumps(db, indent=2), encoding="utf-8")
+
+
+def clean_profile(raw: dict[str, Any]) -> dict[str, Any]:
+    handle = str(raw.get("tiktok_handle", "")).strip()
+    handle = re.sub(r"^https?://(www\.)?tiktok\.com/@?", "", handle, flags=re.I)
+    handle = re.split(r"[/?#]", handle)[0].lstrip("@")
+    return {
+        "id": (str(raw.get("id", "default")).strip()[:64] or "default"),
+        "tiktok_handle": f"@{handle}" if handle else "",
+        "display_name": str(raw.get("display_name", "")).strip()[:80],
+        "follower_range": str(raw.get("follower_range", "")).strip()[:40],
+        "niche": str(raw.get("niche", "")).strip()[:80],
+        "about": str(raw.get("about", "")).strip()[:1000],
+        "audience": str(raw.get("audience", "")).strip()[:400],
+        "tone": str(raw.get("tone", "Punchy & direct")).strip()[:60],
+        "primary_goal": str(raw.get("primary_goal", "")).strip()[:80],
+        "goal_target": str(raw.get("goal_target", "")).strip()[:200],
+        "post_frequency": str(raw.get("post_frequency", "")).strip()[:40],
+        "bottleneck": str(raw.get("bottleneck", "")).strip()[:300],
+    }
+
+
+def format_profile_context(profile: Any) -> str:
+    if not isinstance(profile, dict):
+        return ""
+    parts = []
+    for label, key in [
+        ("TikTok account", "tiktok_handle"),
+        ("Niche", "niche"),
+        ("Size", "follower_range"),
+        ("About", "about"),
+        ("Target audience", "audience"),
+        ("Preferred tone", "tone"),
+        ("Primary goal", "primary_goal"),
+        ("90-day target", "goal_target"),
+        ("Posting cadence", "post_frequency"),
+        ("Current bottleneck", "bottleneck"),
+    ]:
+        val = str(profile.get(key, "")).strip()
+        if val:
+            parts.append(f"{label}: {val}")
+    if not parts:
+        return ""
+    return "\nCREATOR ACCOUNT CONTEXT (tailor feedback & rewrites to this creator):\n- " + "\n- ".join(parts) + "\n"
+
+
 def score_to_grade(score: int) -> str:
     if score >= 90:
         return "S"
@@ -161,11 +243,13 @@ def score_to_grade(score: int) -> str:
     return "D"
 
 
-def build_prompt(hook: str, platform_key: str) -> str:
+def build_prompt(hook: str, platform_key: str, profile: Any = None) -> str:
     platform_desc = PLATFORM_LABELS.get(platform_key, PLATFORM_LABELS["tiktok"])
+    profile_ctx = format_profile_context(profile)
     return (
         "You are a sharp short-form social media strategist and copy editor.\n"
-        f"Evaluate this opening hook for: {platform_desc}.\n\n"
+        f"Evaluate this opening hook for: {platform_desc}.\n"
+        f"{profile_ctx}\n"
         f'HOOK:\n"""{hook}"""\n\n'
         "Return ONLY valid JSON with this exact shape:\n"
         "{\n"
@@ -240,9 +324,11 @@ def build_script_generate_prompt(data: dict[str, Any]) -> str:
         else "\nINSPIRATION SCRIPT: None provided.\n"
     )
 
+    profile_ctx = format_profile_context(data.get("profile"))
     return (
         "You are an expert short-form video scriptwriter and retention editor.\n"
-        f"Write AND review a complete, ready-to-film script for: {platform_desc}.\n\n"
+        f"Write AND review a complete, ready-to-film script for: {platform_desc}.\n"
+        f"{profile_ctx}\n"
         f"TOPIC: {data['topic']}\n"
         f"TARGET AUDIENCE & PAIN: {data['audience'] or 'General viewers interested in this topic'}\n"
         f"GOAL / CTA: {data['goal'] or 'Follow for more'}\n"
@@ -681,7 +767,7 @@ def normalize_result(result: dict[str, Any], hook: str, platform_key: str, model
     return result
 
 
-def call_openai(hook: str, platform_key: str, cfg: dict[str, Any]) -> dict[str, Any]:
+def call_openai(hook: str, platform_key: str, cfg: dict[str, Any], profile: Any = None) -> dict[str, Any]:
     if not cfg["api_key"]:
         raise RuntimeError("MISSING_KEY")
 
@@ -692,7 +778,7 @@ def call_openai(hook: str, platform_key: str, cfg: dict[str, Any]) -> dict[str, 
         "response_format": {"type": "json_object"},
         "messages": [
             {"role": "system", "content": "You are an expert social media hook critic. Respond strictly with valid JSON."},
-            {"role": "user", "content": build_prompt(hook, platform_key)},
+            {"role": "user", "content": build_prompt(hook, platform_key, profile)},
         ],
     }
 
@@ -727,13 +813,13 @@ def call_openai(hook: str, platform_key: str, cfg: dict[str, Any]) -> dict[str, 
     return normalize_result(result, hook, platform_key, cfg["model"], "openai")
 
 
-def call_gemini(hook: str, platform_key: str, cfg: dict[str, Any]) -> dict[str, Any]:
+def call_gemini(hook: str, platform_key: str, cfg: dict[str, Any], profile: Any = None) -> dict[str, Any]:
     if not cfg["api_key"]:
         raise RuntimeError("MISSING_KEY")
 
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{cfg['model']}:generateContent"
     payload = {
-        "contents": [{"parts": [{"text": build_prompt(hook, platform_key)}]}],
+        "contents": [{"parts": [{"text": build_prompt(hook, platform_key, profile)}]}],
         "generationConfig": {
             "temperature": 0.4,
             "responseMimeType": "application/json",
@@ -802,11 +888,72 @@ class AriomHandler(SimpleHTTPRequestHandler):
             caps = get_media_capabilities()
             self._send_json(200, {"yt_dlp": caps["yt_dlp"], "ffmpeg": caps["ffmpeg"]})
             return
+        if route == "/api/profile":
+            sb = get_supabase_config()
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            pid = (qs.get("id", ["default"])[0] or "default").strip()
+            if sb["configured"]:
+                try:
+                    rows = supabase_request(
+                        f"/rest/v1/creator_profiles?id=eq.{urllib.parse.quote(pid)}&select=*&limit=1"
+                    )
+                    prof = rows[0] if isinstance(rows, list) and rows else None
+                    self._send_json(200, {"storage": "supabase", "configured": True, "profile": prof})
+                except Exception as exc:
+                    self._send_json(502, {"error": str(exc), "storage": "supabase", "configured": True})
+                return
+            db = read_local_db()
+            self._send_json(200, {"storage": "local-file", "configured": False, "profile": db.get("profiles", {}).get(pid)})
+            return
+        if route == "/api/history":
+            sb = get_supabase_config()
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            pid = (qs.get("profile_id", ["default"])[0] or "default").strip()
+            if sb["configured"]:
+                try:
+                    rows = supabase_request(
+                        f"/rest/v1/hook_history?profile_id=eq.{urllib.parse.quote(pid)}&select=*&order=created_at.desc&limit=30"
+                    )
+                    self._send_json(200, {"storage": "supabase", "configured": True, "items": rows if isinstance(rows, list) else []})
+                except Exception as exc:
+                    self._send_json(502, {"error": str(exc), "storage": "supabase", "configured": True})
+                return
+            db = read_local_db()
+            items = [i for i in db.get("history", []) if i.get("profile_id", "default") == pid][:30]
+            self._send_json(200, {"storage": "local-file", "configured": False, "items": items})
+            return
         super().do_GET()
+
+    def do_DELETE(self) -> None:
+        route = self.path.split("?", 1)[0]
+        if route != "/api/history":
+            self._send_json(404, {"error": "Not found"})
+            return
+        sb = get_supabase_config()
+        qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        item_id = (qs.get("id", [""])[0] or "").strip()
+        pid = (qs.get("profile_id", ["default"])[0] or "default").strip()
+        if sb["configured"]:
+            try:
+                if item_id:
+                    supabase_request(f"/rest/v1/hook_history?id=eq.{urllib.parse.quote(item_id)}", method="DELETE")
+                else:
+                    supabase_request(f"/rest/v1/hook_history?profile_id=eq.{urllib.parse.quote(pid)}", method="DELETE")
+                self._send_json(200, {"storage": "supabase", "configured": True, "ok": True})
+            except Exception as exc:
+                self._send_json(502, {"error": str(exc)})
+            return
+        db = read_local_db()
+        if item_id:
+            db["history"] = [i for i in db.get("history", []) if i.get("id") != item_id]
+        else:
+            db["history"] = [i for i in db.get("history", []) if i.get("profile_id", "default") != pid]
+        write_local_db(db)
+        self._send_json(200, {"storage": "local-file", "configured": False, "ok": True})
 
     def do_POST(self) -> None:
         route = self.path.split("?", 1)[0]
-        if route not in ("/api/rate", "/api/script/questions", "/api/script/generate", "/api/script/review", "/api/media/info", "/api/media/download"):
+        if route not in ("/api/rate", "/api/script/questions", "/api/script/generate", "/api/script/review", "/api/media/info", "/api/media/download", "/api/profile", "/api/history"):
             self._send_json(404, {"error": "Not found"})
             return
 
@@ -823,6 +970,63 @@ class AriomHandler(SimpleHTTPRequestHandler):
         allowed_models = GEMINI_MODELS if cfg["provider"] == "gemini" else OPENAI_MODELS
         if requested_model and (requested_model in allowed_models or re.fullmatch(r"[a-zA-Z0-9._-]{2,64}", requested_model)):
             cfg = {**cfg, "model": requested_model}
+
+        if route == "/api/profile":
+            profile = clean_profile(payload)
+            sb = get_supabase_config()
+            if sb["configured"]:
+                try:
+                    rows = supabase_request(
+                        "/rest/v1/creator_profiles?on_conflict=id",
+                        method="POST",
+                        payload=profile,
+                        extra_headers={"Prefer": "resolution=merge-duplicates,return=representation"},
+                    )
+                    saved = rows[0] if isinstance(rows, list) and rows else profile
+                    self._send_json(200, {"storage": "supabase", "configured": True, "profile": saved})
+                except Exception as exc:
+                    self._send_json(502, {"error": str(exc), "storage": "supabase", "configured": True})
+                return
+            db = read_local_db()
+            db.setdefault("profiles", {})[profile["id"]] = profile
+            write_local_db(db)
+            self._send_json(200, {"storage": "local-file", "configured": False, "profile": profile})
+            return
+
+        if route == "/api/history":
+            item = {
+                "id": str(payload.get("id", f"{os.urandom(4).hex()}"))[:64],
+                "profile_id": str(payload.get("profile_id", "default"))[:64],
+                "text": str(payload.get("text", "")).strip()[:500],
+                "platform": str(payload.get("platform", "tiktok"))[:24],
+                "total": max(0, min(100, int(round(float(payload.get("total", 0)))))),
+                "grade": str(payload.get("grade", "C"))[:2],
+                "model": str(payload.get("model", ""))[:64],
+            }
+            if not item["text"]:
+                self._send_json(400, {"error": "text is required"})
+                return
+            sb = get_supabase_config()
+            if sb["configured"]:
+                try:
+                    rows = supabase_request(
+                        "/rest/v1/hook_history",
+                        method="POST",
+                        payload=item,
+                        extra_headers={"Prefer": "return=representation"},
+                    )
+                    saved = rows[0] if isinstance(rows, list) and rows else item
+                    self._send_json(200, {"storage": "supabase", "configured": True, "item": saved})
+                except Exception as exc:
+                    self._send_json(502, {"error": str(exc)})
+                return
+            db = read_local_db()
+            hist = db.get("history", [])
+            hist.insert(0, item)
+            db["history"] = hist[:30]
+            write_local_db(db)
+            self._send_json(200, {"storage": "local-file", "configured": False, "item": item})
+            return
 
         if route == "/api/media/info":
             url = str(payload.get("url", "")).strip()
@@ -952,6 +1156,7 @@ class AriomHandler(SimpleHTTPRequestHandler):
                 "inspiration": str(payload.get("inspiration", "")).strip()[:3500],
                 "inspiration_mode": str(payload.get("inspiration_mode", "structure")).strip()[:40],
                 "answers": payload.get("answers") if isinstance(payload.get("answers"), list) else [],
+                "profile": payload.get("profile") if isinstance(payload.get("profile"), dict) else None,
             }
             try:
                 res = call_llm_json(
@@ -988,11 +1193,12 @@ class AriomHandler(SimpleHTTPRequestHandler):
         if platform not in PLATFORM_LABELS:
             platform = "tiktok"
 
+        profile = payload.get("profile") if isinstance(payload.get("profile"), dict) else None
         try:
             if cfg["provider"] == "gemini":
-                result = call_gemini(hook, platform, cfg)
+                result = call_gemini(hook, platform, cfg, profile)
             else:
-                result = call_openai(hook, platform, cfg)
+                result = call_openai(hook, platform, cfg, profile)
         except RuntimeError as exc:
             if str(exc) == "MISSING_KEY":
                 self._send_json(

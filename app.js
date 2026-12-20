@@ -55,11 +55,14 @@
 
   const STORAGE_KEY = 'ariom_history_v1';
   const MODEL_STORAGE_KEY = 'ariom_model_v1';
+  const PROFILE_STORAGE_KEY = 'ariom_profile_v1';
+  const ONBOARD_SKIP_KEY = 'ariom_onboard_skipped_v1';
   const RING_CIRCUMFERENCE = 2 * Math.PI * 50;
 
   let currentPlatform = 'tiktok';
   let lastResult = null;
   let history = loadHistory();
+  let creatorProfile = null;
   let apiConfigured = false;
   let apiModel = 'gpt-6-luna';
   let apiProvider = 'openai';
@@ -598,7 +601,7 @@
       const resp = await fetch('/api/rate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ hook: text, platform: currentPlatform, model: apiModel }),
+        body: JSON.stringify({ hook: text, platform: currentPlatform, model: apiModel, profile: creatorProfile }),
       });
       const data = await resp.json();
       if (reqId !== activeRequestId) return;
@@ -1320,6 +1323,7 @@
             inspiration_mode: inspirationMode.value,
             answers: collectFollowupAnswers(),
             model: apiModel,
+            profile: creatorProfile,
           }),
         });
         const data = await resp.json();
@@ -1436,8 +1440,291 @@
     });
   }
 
+  // Creator Onboarding & Supabase Profile Sync
+  const profileBtn = document.getElementById('profileBtn');
+  const profileBtnLabel = document.getElementById('profileBtnLabel');
+  const onboardingModal = document.getElementById('onboardingModal');
+  const obCloseBtn = document.getElementById('obCloseBtn');
+  const obStepBadge = document.getElementById('obStepBadge');
+  const obTitle = document.getElementById('obTitle');
+  const obProgressBar = document.getElementById('obProgressBar');
+  const obForm = document.getElementById('obForm');
+  const obError = document.getElementById('obError');
+  const obDbNote = document.getElementById('obDbNote');
+  const obSkipBtn = document.getElementById('obSkipBtn');
+  const obBackBtn = document.getElementById('obBackBtn');
+  const obNextBtn = document.getElementById('obNextBtn');
+  const obSaveBtn = document.getElementById('obSaveBtn');
+
+  const obHandle = document.getElementById('obHandle');
+  const obDisplayName = document.getElementById('obDisplayName');
+  const obFollowers = document.getElementById('obFollowers');
+  const obNiche = document.getElementById('obNiche');
+  const obAbout = document.getElementById('obAbout');
+  const obAudience = document.getElementById('obAudience');
+  const obTone = document.getElementById('obTone');
+  const obPrimaryGoal = document.getElementById('obPrimaryGoal');
+  const obGoalTarget = document.getElementById('obGoalTarget');
+  const obPostFreq = document.getElementById('obPostFreq');
+  const obBottleneck = document.getElementById('obBottleneck');
+
+  let obStep = 1;
+  const OB_TITLES = {
+    1: 'Link your <span>TikTok</span>',
+    2: 'About your <span>account</span>',
+    3: 'Set your <span>goals</span>',
+  };
+
+  function setObStep(step) {
+    obStep = Math.max(1, Math.min(3, step));
+    if (obStepBadge) obStepBadge.textContent = `Step ${obStep} of 3`;
+    if (obTitle) obTitle.innerHTML = OB_TITLES[obStep];
+    if (obProgressBar) obProgressBar.style.width = `${(obStep / 3) * 100}%`;
+    document.querySelectorAll('.ob-step').forEach((el) => {
+      el.classList.toggle('hidden', Number(el.dataset.step) !== obStep);
+    });
+    if (obBackBtn) obBackBtn.classList.toggle('hidden', obStep === 1);
+    if (obNextBtn) obNextBtn.classList.toggle('hidden', obStep === 3);
+    if (obSaveBtn) obSaveBtn.classList.toggle('hidden', obStep !== 3);
+    if (obError) {
+      obError.classList.add('hidden');
+      obError.textContent = '';
+    }
+  }
+
+  function populateOnboardingForm(p) {
+    if (!p) return;
+    if (obHandle) obHandle.value = p.tiktok_handle || '';
+    if (obDisplayName) obDisplayName.value = p.display_name || '';
+    if (obFollowers && p.follower_range) obFollowers.value = p.follower_range;
+    if (obNiche) obNiche.value = p.niche || '';
+    if (obAbout) obAbout.value = p.about || '';
+    if (obAudience) obAudience.value = p.audience || '';
+    if (obTone && p.tone) obTone.value = p.tone;
+    if (obPrimaryGoal) obPrimaryGoal.value = p.primary_goal || '';
+    if (obGoalTarget) obGoalTarget.value = p.goal_target || '';
+    if (obPostFreq && p.post_frequency) obPostFreq.value = p.post_frequency;
+    if (obBottleneck) obBottleneck.value = p.bottleneck || '';
+    // Also prefill Script Maker audience if empty
+    if (scriptAudience && !scriptAudience.value && p.audience) {
+      scriptAudience.value = p.audience;
+    }
+  }
+
+  function updateProfileButton(p) {
+    if (!profileBtnLabel) return;
+    if (p && p.tiktok_handle) {
+      profileBtnLabel.textContent = p.tiktok_handle;
+    } else {
+      profileBtnLabel.textContent = 'Link TikTok';
+    }
+  }
+
+  function openOnboarding(startStep = 1) {
+    populateOnboardingForm(creatorProfile);
+    setObStep(startStep);
+    onboardingModal?.classList.remove('hidden');
+  }
+
+  function closeOnboarding() {
+    onboardingModal?.classList.add('hidden');
+  }
+
+  async function loadProfile() {
+    let localProf = null;
+    try {
+      const raw = localStorage.getItem(PROFILE_STORAGE_KEY);
+      localProf = raw ? JSON.parse(raw) : null;
+    } catch {
+      localProf = null;
+    }
+
+    try {
+      const resp = await fetch('/api/profile?id=default', { cache: 'no-store' });
+      if (!resp.ok) throw new Error('profile fetch failed');
+      const data = await resp.json();
+      if (obDbNote) {
+        obDbNote.textContent =
+          data.storage === 'supabase'
+            ? 'Database: Supabase connected'
+            : data.storage === 'local-file'
+            ? 'Database: local file (data/ariom_db.json) · add SUPABASE_URL to sync'
+            : 'Database: browser storage · add SUPABASE_URL to Vercel to sync';
+      }
+      if (data.profile && data.profile.tiktok_handle) {
+        creatorProfile = data.profile;
+        try {
+          localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(creatorProfile));
+        } catch {
+          // ignore
+        }
+      } else if (localProf) {
+        creatorProfile = localProf;
+      }
+    } catch {
+      creatorProfile = localProf;
+      if (obDbNote) obDbNote.textContent = 'Database: browser storage (offline mode)';
+    }
+
+    updateProfileButton(creatorProfile);
+    if (creatorProfile && scriptAudience && !scriptAudience.value && creatorProfile.audience) {
+      scriptAudience.value = creatorProfile.audience;
+    }
+
+    // Auto-open onboarding once for first-time visitors with no linked TikTok yet
+    let skipped = false;
+    try {
+      skipped = localStorage.getItem(ONBOARD_SKIP_KEY) === '1';
+    } catch {
+      skipped = false;
+    }
+    if ((!creatorProfile || !creatorProfile.tiktok_handle) && !skipped) {
+      openOnboarding(1);
+    }
+  }
+
+  async function loadServerHistory() {
+    try {
+      const resp = await fetch('/api/history?profile_id=default', { cache: 'no-store' });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      if (Array.isArray(data.items) && data.items.length > 0) {
+        history = data.items;
+        saveHistory();
+        renderHistory();
+      }
+    } catch {
+      // keep local history
+    }
+  }
+
+  profileBtn?.addEventListener('click', () => openOnboarding(1));
+  obCloseBtn?.addEventListener('click', closeOnboarding);
+  obSkipBtn?.addEventListener('click', () => {
+    try {
+      localStorage.setItem(ONBOARD_SKIP_KEY, '1');
+    } catch {
+      // ignore
+    }
+    closeOnboarding();
+  });
+  obBackBtn?.addEventListener('click', () => setObStep(obStep - 1));
+  obNextBtn?.addEventListener('click', () => {
+    if (obStep === 1 && !(obHandle?.value || '').trim()) {
+      if (obError) {
+        obError.textContent = 'Enter your TikTok @handle (or click Skip for now).';
+        obError.classList.remove('hidden');
+      }
+      obHandle?.focus();
+      return;
+    }
+    setObStep(obStep + 1);
+  });
+
+  onboardingModal?.addEventListener('click', (e) => {
+    if (e.target === onboardingModal) closeOnboarding();
+  });
+
+  obForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const rawHandle = (obHandle?.value || '').trim();
+    if (!rawHandle) {
+      setObStep(1);
+      if (obError) {
+        obError.textContent = 'Enter your TikTok @handle first.';
+        obError.classList.remove('hidden');
+      }
+      return;
+    }
+    const cleanHandle = rawHandle
+      .replace(/^https?:\/\/(www\.)?tiktok\.com\/@?/i, '')
+      .split(/[/?#]/)[0]
+      .replace(/^@+/, '');
+
+    const payload = {
+      id: 'default',
+      tiktok_handle: cleanHandle ? `@${cleanHandle}` : '',
+      display_name: (obDisplayName?.value || '').trim(),
+      follower_range: obFollowers?.value || '',
+      niche: (obNiche?.value || '').trim(),
+      about: (obAbout?.value || '').trim(),
+      audience: (obAudience?.value || '').trim(),
+      tone: obTone?.value || 'Punchy & direct',
+      primary_goal: (obPrimaryGoal?.value || '').trim(),
+      goal_target: (obGoalTarget?.value || '').trim(),
+      post_frequency: obPostFreq?.value || '',
+      bottleneck: (obBottleneck?.value || '').trim(),
+    };
+
+    if (obSaveBtn) {
+      obSaveBtn.disabled = true;
+      obSaveBtn.textContent = 'Saving...';
+    }
+    try {
+      const resp = await fetch('/api/profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        if (obError) {
+          obError.textContent = data.error || 'Could not save profile.';
+          obError.classList.remove('hidden');
+        }
+        return;
+      }
+      creatorProfile = data.profile || payload;
+      try {
+        localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(creatorProfile));
+        localStorage.removeItem(ONBOARD_SKIP_KEY);
+      } catch {
+        // ignore
+      }
+      updateProfileButton(creatorProfile);
+      if (scriptAudience && !scriptAudience.value && creatorProfile.audience) {
+        scriptAudience.value = creatorProfile.audience;
+      }
+      closeOnboarding();
+      showToast(
+        data.storage === 'supabase'
+          ? `Saved ${creatorProfile.tiktok_handle} to Supabase`
+          : `Saved ${creatorProfile.tiktok_handle}`
+      );
+    } catch {
+      creatorProfile = payload;
+      try {
+        localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(creatorProfile));
+      } catch {
+        // ignore
+      }
+      updateProfileButton(creatorProfile);
+      closeOnboarding();
+      showToast(`Saved ${creatorProfile.tiktok_handle} locally`);
+    } finally {
+      if (obSaveBtn) {
+        obSaveBtn.disabled = false;
+        obSaveBtn.textContent = 'Save & start';
+      }
+    }
+  });
+
+  // Also sync newly saved history items to /api/history when available
+  saveSnapshotBtn.addEventListener('click', () => {
+    if (!lastResult) return;
+    const latest = history[0];
+    if (!latest) return;
+    fetch('/api/history', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...latest, profile_id: 'default', model: lastResult.model || apiModel }),
+    }).catch(() => {});
+  });
+
   // Initial state
   updateEditorStats();
   renderHistory();
   checkApiStatus();
+  loadProfile();
+  loadServerHistory();
 })();

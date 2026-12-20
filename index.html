@@ -36,6 +36,10 @@
           </select>
         </div>
         <span id="apiStatusPill" class="pill-subtle pill-status">Checking AI API...</span>
+        <button id="profileBtn" class="profile-pill-btn" type="button" title="Edit TikTok account & goals">
+          <span class="profile-dot" aria-hidden="true"></span>
+          <span id="profileBtnLabel">Link TikTok</span>
+        </button>
         <button id="clearHistoryBtn" class="btn-ghost" type="button" title="Clear saved history">Clear history</button>
       </div>
     </div>
@@ -511,6 +515,142 @@
       <span class="mono-muted">Press Ctrl + Enter to analyze</span>
     </div>
   </footer>
+
+  <!-- 3-Step Creator Onboarding Modal -->
+  <div id="onboardingModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="obTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <div class="eyebrow-pill" style="margin-bottom:8px">
+            <span id="obStepBadge">Step 1 of 3</span>
+          </div>
+          <h2 id="obTitle" class="modal-title">Link your <span>TikTok</span></h2>
+        </div>
+        <button id="obCloseBtn" class="modal-close" type="button" aria-label="Close onboarding">&times;</button>
+      </div>
+
+      <div class="ob-progress" aria-hidden="true">
+        <div id="obProgressBar" class="ob-progress-fill" style="width:33.3%"></div>
+      </div>
+
+      <form id="obForm" class="ob-form" novalidate>
+        <!-- Step 1: TikTok Account -->
+        <div class="ob-step" data-step="1">
+          <p class="ob-lead">Connect your TikTok handle so Ariom tailors every hook score, critique, and script to your actual account.</p>
+
+          <div class="q-block">
+            <label class="q-label" for="obHandle">TikTok handle or profile link <span class="q-req">Required</span></label>
+            <input id="obHandle" class="q-input" type="text" placeholder="@yourhandle or https://tiktok.com/@yourhandle" />
+          </div>
+
+          <div class="q-grid" style="margin-top:14px">
+            <div class="q-block">
+              <label class="q-label" for="obDisplayName">Display name <span class="q-opt">Optional</span></label>
+              <input id="obDisplayName" class="q-input" type="text" placeholder="e.g. Saif" />
+            </div>
+            <div class="q-block">
+              <label class="q-label" for="obFollowers">Current followers</label>
+              <select id="obFollowers" class="q-select">
+                <option value="Just starting (<1k)">Just starting (&lt;1k)</option>
+                <option value="1k–10k">1k–10k</option>
+                <option value="10k–100k">10k–100k</option>
+                <option value="100k+">100k+</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="q-block" style="margin-top:14px">
+            <label class="q-label" for="obNiche">Main niche</label>
+            <input id="obNiche" class="q-input" type="text" placeholder="e.g. Gaming, Tech / AI, Fitness, Editing" />
+            <div class="mini-pills" data-target="obNiche">
+              <button type="button" class="mini-pill" data-val="Gaming">Gaming</button>
+              <button type="button" class="mini-pill" data-val="Tech & AI">Tech &amp; AI</button>
+              <button type="button" class="mini-pill" data-val="Business & Money">Business</button>
+              <button type="button" class="mini-pill" data-val="Fitness">Fitness</button>
+              <button type="button" class="mini-pill" data-val="Editing & Creative">Editing</button>
+              <button type="button" class="mini-pill" data-val="Lifestyle">Lifestyle</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Step 2: About Your Account -->
+        <div class="ob-step hidden" data-step="2">
+          <p class="ob-lead">Tell us what your content is about and who you want stopping on the scroll.</p>
+
+          <div class="q-block">
+            <label class="q-label" for="obAbout">What is your account about? <span class="q-req">Helpful</span></label>
+            <textarea id="obAbout" class="q-input" rows="3" placeholder="e.g. Short-form breakdowns showing creators how to edit faster in CapCut and grow without posting junk."></textarea>
+          </div>
+
+          <div class="q-block" style="margin-top:14px">
+            <label class="q-label" for="obAudience">Who is watching &amp; what do they struggle with?</label>
+            <input id="obAudience" class="q-input" type="text" placeholder="e.g. Small creators stuck under 500 views" />
+          </div>
+
+          <div class="q-block" style="margin-top:14px">
+            <label class="q-label" for="obTone">Your default vibe / tone</label>
+            <select id="obTone" class="q-select">
+              <option value="Punchy & direct">Punchy &amp; direct</option>
+              <option value="Storytelling">Storytelling</option>
+              <option value="Contrarian & bold">Contrarian &amp; bold</option>
+              <option value="Calm & expert">Calm &amp; expert</option>
+              <option value="Fast & high-energy">Fast &amp; high-energy</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Step 3: Goals -->
+        <div class="ob-step hidden" data-step="3">
+          <p class="ob-lead">Lock in your goals so Ariom scores hooks and writes CTAs that move the right needle.</p>
+
+          <div class="q-block">
+            <label class="q-label" for="obPrimaryGoal">Primary goal</label>
+            <input id="obPrimaryGoal" class="q-input" type="text" placeholder="e.g. Grow followers" />
+            <div class="mini-pills" data-target="obPrimaryGoal">
+              <button type="button" class="mini-pill" data-val="Grow followers">Grow followers</button>
+              <button type="button" class="mini-pill" data-val="Drive link clicks">Link clicks</button>
+              <button type="button" class="mini-pill" data-val="Sell product or service">Sales</button>
+              <button type="button" class="mini-pill" data-val="Land brand deals">Brand deals</button>
+              <button type="button" class="mini-pill" data-val="Build loyal community">Community</button>
+            </div>
+          </div>
+
+          <div class="q-grid" style="margin-top:14px">
+            <div class="q-block">
+              <label class="q-label" for="obGoalTarget">90-day target</label>
+              <input id="obGoalTarget" class="q-input" type="text" placeholder="e.g. Hit 10k followers" />
+            </div>
+            <div class="q-block">
+              <label class="q-label" for="obPostFreq">Posting schedule</label>
+              <select id="obPostFreq" class="q-select">
+                <option value="Daily">Daily</option>
+                <option value="3–5x / week" selected>3–5x / week</option>
+                <option value="1–2x / week">1–2x / week</option>
+                <option value="Whenever inspired">Whenever inspired</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="q-block" style="margin-top:14px">
+            <label class="q-label" for="obBottleneck">Biggest bottleneck right now <span class="q-opt">Optional</span></label>
+            <input id="obBottleneck" class="q-input" type="text" placeholder="e.g. People swipe away in the first 2 seconds" />
+          </div>
+        </div>
+
+        <div id="obError" class="api-notice hidden" role="alert" style="margin-top:14px"></div>
+        <div id="obDbNote" class="ob-db-note">Checking database status...</div>
+
+        <div class="modal-foot">
+          <button id="obSkipBtn" class="btn-ghost" type="button">Skip for now</button>
+          <div class="modal-foot-right">
+            <button id="obBackBtn" class="btn-secondary hidden" type="button">Back</button>
+            <button id="obNextBtn" class="btn-primary" type="button">Next →</button>
+            <button id="obSaveBtn" class="btn-primary hidden" type="submit">Save &amp; start</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 

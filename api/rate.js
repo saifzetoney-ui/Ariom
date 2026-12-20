@@ -1,4 +1,4 @@
-import { PLATFORM_LABELS, callLlmJson, getConfig, parseBody, scoreToGrade } from './_lib.js';
+import { PLATFORM_LABELS, callLlmJson, formatProfileContext, getConfig, parseBody, scoreToGrade } from './_lib.js';
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
@@ -19,10 +19,11 @@ export default async function handler(req, res) {
   if (!hook) return res.status(400).json({ error: 'Hook text is required' });
   if (hook.length > 500) return res.status(400).json({ error: 'Hook text must be 500 characters or fewer' });
 
+  const profileCtx = formatProfileContext(payload.profile);
   const prompt = [
     'You are a sharp short-form social media strategist and copy editor.',
     `Evaluate this opening hook for: ${PLATFORM_LABELS[platform]}.`,
-    '',
+    profileCtx,
     `HOOK:\n"""${hook}"""`,
     '',
     'Return ONLY valid JSON with this exact shape:',

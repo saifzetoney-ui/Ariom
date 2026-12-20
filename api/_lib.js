@@ -68,6 +68,44 @@ export async function parseBody(req) {
   return {};
 }
 
+export function getSupabaseConfig() {
+  const url = String(process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
+  const key = String(process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY || '').trim();
+  return { url, key, configured: Boolean(url && key) };
+}
+
+export async function supabaseRequest(path, options = {}, sb = getSupabaseConfig()) {
+  const headers = {
+    apikey: sb.key,
+    Authorization: `Bearer ${sb.key}`,
+    'Content-Type': 'application/json',
+    ...(options.headers || {}),
+  };
+  const resp = await fetch(`${sb.url}${path}`, { ...options, headers });
+  const text = await resp.text();
+  if (!resp.ok) {
+    throw new Error(`Supabase error (${resp.status}): ${text.slice(0, 260)}`);
+  }
+  return text ? JSON.parse(text) : null;
+}
+
+export function formatProfileContext(profile) {
+  if (!profile || typeof profile !== 'object') return '';
+  const parts = [];
+  if (profile.tiktok_handle) parts.push(`TikTok account: ${profile.tiktok_handle}`);
+  if (profile.niche) parts.push(`Niche: ${profile.niche}`);
+  if (profile.follower_range) parts.push(`Size: ${profile.follower_range}`);
+  if (profile.about) parts.push(`About: ${profile.about}`);
+  if (profile.audience) parts.push(`Target audience: ${profile.audience}`);
+  if (profile.tone) parts.push(`Preferred tone: ${profile.tone}`);
+  if (profile.primary_goal) parts.push(`Primary goal: ${profile.primary_goal}`);
+  if (profile.goal_target) parts.push(`90-day target: ${profile.goal_target}`);
+  if (profile.post_frequency) parts.push(`Posting cadence: ${profile.post_frequency}`);
+  if (profile.bottleneck) parts.push(`Current bottleneck: ${profile.bottleneck}`);
+  if (parts.length === 0) return '';
+  return `\nCREATOR ACCOUNT CONTEXT (tailor feedback & rewrites to this creator):\n- ${parts.join('\n- ')}\n`;
+}
+
 export async function callLlmJson(systemPrompt, userPrompt, cfg) {
   if (!cfg.apiKey) {
     const err = new Error('API key is not set in Vercel Environment Variables.');

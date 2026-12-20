@@ -1,4 +1,4 @@
-import { PLATFORM_LABELS, callLlmJson, getConfig, parseBody, scoreToGrade } from '../_lib.js';
+import { PLATFORM_LABELS, callLlmJson, formatProfileContext, getConfig, parseBody, scoreToGrade } from '../_lib.js';
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
@@ -35,10 +35,11 @@ export default async function handler(req, res) {
     ? `\nINSPIRATION SCRIPT (mode: ${inspirationMode} — borrow structure/pacing ONLY, do NOT copy phrases):\n"""${inspiration}"""\n`
     : '\nINSPIRATION SCRIPT: None provided.\n';
 
+  const profileCtx = formatProfileContext(payload.profile);
   const prompt = [
     'You are an expert short-form video scriptwriter and retention editor.',
     `Write AND review a complete, ready-to-film script for: ${PLATFORM_LABELS[platform]}.`,
-    '',
+    profileCtx,
     `TOPIC: ${topic}`,
     `TARGET AUDIENCE & PAIN: ${audience || 'General viewers interested in this topic'}`,
     `GOAL / CTA: ${goal || 'Follow for more'}`,
