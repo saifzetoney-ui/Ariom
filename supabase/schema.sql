@@ -31,5 +31,6 @@ create table if not exists public.hook_history (
 create index if not exists idx_hook_history_profile_created
   on public.hook_history (profile_id, created_at desc);
 
--- Optional: keep RLS disabled ONLY if accessing strictly via server-side service role key.
--- If using the anon key directly, enable RLS and add appropriate auth policies.
+-- Grant table privileges for Supabase Secret / service_role key
+grant all on table public.creator_profiles to service_role;
+grant all on table public.hook_history to service_role;
