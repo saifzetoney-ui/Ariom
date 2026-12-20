@@ -69,14 +69,15 @@ body {
 }
 
 .topbar-inner {
-  max-width: 1120px;
+  max-width: 1240px;
   margin: 0 auto;
-  height: 64px;
-  padding: 0 24px;
+  min-height: 64px;
+  padding: 10px 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 10px 14px;
 }
 
 .brand {
@@ -109,8 +110,16 @@ body {
 .topbar-meta {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
+}
+
+.mode-tab,
+.brand-name,
+.profile-pill-btn,
+.pill-subtle,
+.btn-ghost {
+  white-space: nowrap;
 }
 
 .pill-subtle {
