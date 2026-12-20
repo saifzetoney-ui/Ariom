@@ -53,8 +53,8 @@
   const FIRST_PERSON = /\b(i|i'm|im|my|me|mine|we|our)\b/gi;
   const NUMBER_REGEX = /(\$\s?\d[\d,.]*[kKmMbB]?|\d[\d,.]*\s?(%|x|hrs?|hours?|mins?|minutes?|secs?|seconds?|days?|weeks?|months?|years?|steps?|ways?|tips?|rules?|settings?|mistakes?|apps?|tools?|dollars?)|\b\d[\d,.]*[kKmMbB]?\b)/gi;
 
-  const STORAGE_KEY = 'hookbench_history_v1';
-  const MODEL_STORAGE_KEY = 'hookbench_model_v1';
+  const STORAGE_KEY = 'ariom_history_v1';
+  const MODEL_STORAGE_KEY = 'ariom_model_v1';
   const RING_CIRCUMFERENCE = 2 * Math.PI * 50;
 
   let currentPlatform = 'tiktok';

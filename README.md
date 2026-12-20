@@ -1,4 +1,4 @@
-# HookBench AI
+# Ariom AI
 
 A clean, local-first social media suite for short-form creators:
 

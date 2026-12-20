@@ -1,4 +1,4 @@
-"""HookBench local server with OpenAI-compatible & Gemini API proxy.
+"""Ariom local server with OpenAI-compatible & Gemini API proxy.
 
 Serves static files from the project directory and exposes:
   GET  /api/status  - Reports whether API key is configured, active provider, and model.
@@ -365,7 +365,7 @@ def call_llm_json(system_prompt: str, user_prompt: str, cfg: dict[str, Any], tim
         headers={
             "Content-Type": "application/json",
             "Authorization": f"Bearer {cfg['api_key']}",
-            "User-Agent": "HookBench/1.0",
+            "User-Agent": "Ariom/1.0",
         },
         method="POST",
     )
@@ -540,7 +540,7 @@ def download_media(url: str, fmt: str, max_height: int = 0) -> tuple[bytes, str,
     ffmpeg_exe = caps.get("ffmpeg_exe")
     platform = detect_media_platform(url) or "media"
 
-    with tempfile.TemporaryDirectory(prefix="hookbench_") as tmpdir:
+    with tempfile.TemporaryDirectory(prefix="ariom_") as tmpdir:
         out_tmpl = os.path.join(tmpdir, "%(id)s.%(ext)s")
         if fmt == "mp3" and platform == "youtube":
             # YouTube's audio-only stream contains the full audio track and downloads much faster.
@@ -702,7 +702,7 @@ def call_openai(hook: str, platform_key: str, cfg: dict[str, Any]) -> dict[str, 
         headers={
             "Content-Type": "application/json",
             "Authorization": f"Bearer {cfg['api_key']}",
-            "User-Agent": "HookBench/1.0",
+            "User-Agent": "Ariom/1.0",
         },
         method="POST",
     )
@@ -771,7 +771,7 @@ def call_gemini(hook: str, platform_key: str, cfg: dict[str, Any]) -> dict[str, 
     return normalize_result(result, hook, platform_key, cfg["model"], "gemini")
 
 
-class HookBenchHandler(SimpleHTTPRequestHandler):
+class AriomHandler(SimpleHTTPRequestHandler):
     def _send_json(self, status: int, data: dict[str, Any]) -> None:
         raw = json.dumps(data).encode("utf-8")
         self.send_response(status)
@@ -1012,16 +1012,16 @@ class HookBenchHandler(SimpleHTTPRequestHandler):
         self._send_json(200, result)
 
     def log_message(self, format: str, *args: Any) -> None:
-        sys.stdout.write(f"[HookBench] {self.address_string()} - {format % args}\n")
+        sys.stdout.write(f"[Ariom] {self.address_string()} - {format % args}\n")
         sys.stdout.flush()
 
 
 def main() -> None:
     cfg = get_config()
     port = int(os.environ.get("PORT", "8080"))
-    handler = partial(HookBenchHandler, directory=str(ROOT_DIR))
+    handler = partial(AriomHandler, directory=str(ROOT_DIR))
     server = ThreadingHTTPServer(("127.0.0.1", port), handler)
-    print(f"HookBench running at http://localhost:{port}")
+    print(f"Ariom running at http://localhost:{port}")
     print(
         f"Provider: {cfg['provider']} | model: {cfg['model']} | "
         f"key: {'configured' if cfg['configured'] else 'NOT SET'}"
@@ -1029,7 +1029,7 @@ def main() -> None:
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        print("\nShutting down HookBench server.")
+        print("\nShutting down Ariom server.")
         server.server_close()
 
 
