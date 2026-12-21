@@ -1680,8 +1680,12 @@ class AriomHandler(SimpleHTTPRequestHandler):
         self._send_json(200, result)
 
     def log_message(self, format: str, *args: Any) -> None:
-        sys.stdout.write(f"[Ariom] {self.address_string()} - {format % args}\n")
-        sys.stdout.flush()
+        if sys.stdout is not None:
+            try:
+                sys.stdout.write(f"[Ariom] {self.address_string()} - {format % args}\n")
+                sys.stdout.flush()
+            except Exception:
+                pass
 
 
 def main() -> None:

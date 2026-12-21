@@ -55,6 +55,11 @@ def find_app_browser() -> str | None:
 
 
 def main() -> None:
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
+
     if len(sys.argv) >= 2 and sys.argv[1] == "--run-ytdlp":
         import yt_dlp
         sys.argv = ["yt-dlp", *sys.argv[2:]]
@@ -76,6 +81,7 @@ def main() -> None:
         if browser:
             profile_dir = os.path.join(tempfile.gettempdir(), "ariom_desktop_profile")
             os.makedirs(profile_dir, exist_ok=True)
+            t0 = time.time()
             proc = subprocess.Popen(
                 [
                     browser,
@@ -87,6 +93,11 @@ def main() -> None:
                 ]
             )
             proc.wait()
+            # On Windows, Edge sometimes delegates to a child process and exits immediately.
+            # If the launcher exited in under 4s, keep the local server alive.
+            if time.time() - t0 < 4.0:
+                while True:
+                    time.sleep(1)
         else:
             webbrowser.open(base_url)
             while True:
