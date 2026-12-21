@@ -203,7 +203,17 @@ def parse_vtt_first_seconds(vtt_text: str, max_sec: float = 5.8) -> str:
     return " ".join(snippets).strip()
 
 
-def extract_hook_from_video(video_url: str, fallback_caption: str = "") -> dict[str, Any]:
+ALLOWED_COOKIE_BROWSERS = {"chrome", "edge", "brave", "firefox", "opera", "chromium", "vivaldi"}
+
+
+def cookie_args_for(browser: str) -> list[str]:
+    b = str(browser or "").strip().lower()
+    if b in ALLOWED_COOKIE_BROWSERS:
+        return ["--cookies-from-browser", b]
+    return []
+
+
+def extract_hook_from_video(video_url: str, fallback_caption: str = "", browser_cookies: str = "") -> dict[str, Any]:
     """Extract the real opening hook from the first ~5 seconds of a TikTok/YouTube video.
 
     Priority:
@@ -240,6 +250,7 @@ def extract_hook_from_video(video_url: str, fallback_caption: str = "") -> dict[
         ]
         if caps.get("node_exe"):
             sub_cmd.extend(["--js-runtimes", "node"])
+        sub_cmd.extend(cookie_args_for(browser_cookies))
         sub_cmd.append(video_url)
         subprocess.run(sub_cmd, capture_output=True, text=True, timeout=30)
 
@@ -264,6 +275,7 @@ def extract_hook_from_video(video_url: str, fallback_caption: str = "") -> dict[
             ]
             if caps.get("node_exe"):
                 vid_cmd.extend(["--js-runtimes", "node"])
+            vid_cmd.extend(cookie_args_for(browser_cookies))
             vid_cmd.append(video_url)
             vid_proc = subprocess.run(vid_cmd, capture_output=True, text=True, timeout=45)
             vid_files = [
@@ -374,7 +386,7 @@ def extract_hook_from_video(video_url: str, fallback_caption: str = "") -> dict[
         }
 
 
-def sync_public_tiktok_handle(handle: str, max_count: int = 15) -> dict[str, Any]:
+def sync_public_tiktok_handle(handle: str, max_count: int = 15, browser_cookies: str = "") -> dict[str, Any]:
     caps = get_media_capabilities()
     if not caps["yt_dlp"]:
         raise RuntimeError("yt-dlp is not installed on the local server.")
@@ -389,6 +401,7 @@ def sync_public_tiktok_handle(handle: str, max_count: int = 15) -> dict[str, Any
         "--dump-single-json",
         "--playlist-end",
         str(min(25, max(1, max_count))),
+        *cookie_args_for(browser_cookies),
         profile_url,
     ]
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
@@ -875,7 +888,7 @@ def clean_ytdlp_error(text: str) -> str:
     return "\n".join(lines)[:280] or "Download failed."
 
 
-def fetch_tiktok_info(url: str) -> dict[str, Any]:
+def fetch_tiktok_info(url: str, browser_cookies: str = "") -> dict[str, Any]:
     caps = get_media_capabilities()
     if not caps["yt_dlp"]:
         raise RuntimeError("MISSING_YTDLP")
@@ -883,6 +896,7 @@ def fetch_tiktok_info(url: str) -> dict[str, Any]:
     cmd = [*caps["yt_dlp_cmd"], "--dump-single-json", "--no-warnings", "--no-playlist"]
     if caps.get("node_exe"):
         cmd.extend(["--js-runtimes", "node"])
+    cmd.extend(cookie_args_for(browser_cookies))
     cmd.append(url)
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
     if proc.returncode != 0:
@@ -938,7 +952,7 @@ def fetch_tiktok_info(url: str) -> dict[str, Any]:
     }
 
 
-def download_media(url: str, fmt: str, max_height: int = 0) -> tuple[bytes, str, str]:
+def download_media(url: str, fmt: str, max_height: int = 0, browser_cookies: str = "") -> tuple[bytes, str, str]:
     caps = get_media_capabilities()
     if not caps["yt_dlp"]:
         raise RuntimeError("MISSING_YTDLP")
@@ -984,6 +998,7 @@ def download_media(url: str, fmt: str, max_height: int = 0) -> tuple[bytes, str,
             cmd.extend(["--ffmpeg-location", ffmpeg_exe])
         if caps.get("node_exe"):
             cmd.extend(["--js-runtimes", "node"])
+        cmd.extend(cookie_args_for(browser_cookies))
         cmd.append(url)
 
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
@@ -1372,11 +1387,12 @@ class AriomHandler(SimpleHTTPRequestHandler):
         if route == "/api/tiktok/extract-hook":
             video_url = str(payload.get("url", "")).strip()
             caption = str(payload.get("caption", "")).strip()
+            browser_cookies = str(payload.get("browser_cookies", "")).strip()
             if not is_valid_media_url(video_url):
                 self._send_json(400, {"error": "Enter a valid TikTok or YouTube video URL."})
                 return
             try:
-                res = extract_hook_from_video(video_url, fallback_caption=caption)
+                res = extract_hook_from_video(video_url, fallback_caption=caption, browser_cookies=browser_cookies)
                 self._send_json(200, res)
             except Exception as exc:
                 self._send_json(502, {"error": str(exc)})
@@ -1384,11 +1400,12 @@ class AriomHandler(SimpleHTTPRequestHandler):
 
         if route == "/api/tiktok/public":
             handle = str(payload.get("handle", "")).strip()
+            browser_cookies = str(payload.get("browser_cookies", "")).strip()
             if not handle:
                 self._send_json(400, {"error": "Enter your TikTok @handle."})
                 return
             try:
-                res = sync_public_tiktok_handle(handle, max_count=15)
+                res = sync_public_tiktok_handle(handle, max_count=15, browser_cookies=browser_cookies)
                 self._send_json(200, res)
             except Exception as exc:
                 self._send_json(502, {"error": str(exc)})
@@ -1453,11 +1470,12 @@ class AriomHandler(SimpleHTTPRequestHandler):
 
         if route == "/api/media/info":
             url = str(payload.get("url", "")).strip()
+            browser_cookies = str(payload.get("browser_cookies", "")).strip()
             if not is_valid_media_url(url):
                 self._send_json(400, {"error": "Please enter a valid TikTok or YouTube URL."})
                 return
             try:
-                info = fetch_tiktok_info(url)
+                info = fetch_tiktok_info(url, browser_cookies=browser_cookies)
                 self._send_json(200, info)
             except RuntimeError as exc:
                 if str(exc) == "MISSING_YTDLP":
@@ -1471,6 +1489,7 @@ class AriomHandler(SimpleHTTPRequestHandler):
         if route == "/api/media/download":
             url = str(payload.get("url", "")).strip()
             fmt = str(payload.get("format", "mp4")).strip().lower()
+            browser_cookies = str(payload.get("browser_cookies", "")).strip()
             try:
                 max_height = max(0, int(payload.get("max_height") or 0))
             except (TypeError, ValueError):
@@ -1481,7 +1500,7 @@ class AriomHandler(SimpleHTTPRequestHandler):
                 self._send_json(400, {"error": "Please enter a valid TikTok or YouTube URL."})
                 return
             try:
-                raw, fname, mime = download_media(url, fmt, max_height=max_height)
+                raw, fname, mime = download_media(url, fmt, max_height=max_height, browser_cookies=browser_cookies)
                 self.send_response(200)
                 self._send_cors_headers()
                 self.send_header("Content-Type", mime)

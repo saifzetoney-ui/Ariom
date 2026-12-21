@@ -58,7 +58,16 @@
   const PROFILE_STORAGE_KEY = 'ariom_profile_v1';
   const ONBOARD_SKIP_KEY = 'ariom_onboard_skipped_v1';
   const MEDIA_BRIDGE_KEY = 'ariom_media_bridge_url_v1';
+  const COOKIE_BROWSER_KEY = 'ariom_cookie_browser_v1';
   const IS_LOCAL_HOST = ['localhost', '127.0.0.1'].includes(window.location.hostname);
+
+  function getCookieBrowser() {
+    try {
+      return String(localStorage.getItem(COOKIE_BROWSER_KEY) || '').trim().toLowerCase();
+    } catch {
+      return '';
+    }
+  }
 
   function getMediaBaseUrl() {
     if (IS_LOCAL_HOST) return '';
@@ -988,7 +997,7 @@
       const resp = await fetch(mediaApiUrl('/api/media/info'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url }),
+        body: JSON.stringify({ url, browser_cookies: getCookieBrowser() }),
       });
       if (resp.status === 404) {
         setMediaBackendUnavailable();
@@ -1105,6 +1114,24 @@
   const bridgeConfigWrap = document.getElementById('bridgeConfigWrap');
   const bridgeUrlInput = document.getElementById('bridgeUrlInput');
   const bridgeSaveBtn = document.getElementById('bridgeSaveBtn');
+  const dlBrowserCookies = document.getElementById('dlBrowserCookies');
+
+  if (dlBrowserCookies) {
+    dlBrowserCookies.value = getCookieBrowser();
+    dlBrowserCookies.addEventListener('change', () => {
+      try {
+        if (dlBrowserCookies.value) localStorage.setItem(COOKIE_BROWSER_KEY, dlBrowserCookies.value);
+        else localStorage.removeItem(COOKIE_BROWSER_KEY);
+      } catch {
+        // ignore
+      }
+      showToast(
+        dlBrowserCookies.value
+          ? `Using ${dlBrowserCookies.value} cookies for yt-dlp`
+          : 'Browser cookies disabled'
+      );
+    });
+  }
 
   if (bridgeConfigWrap && !IS_LOCAL_HOST) {
     bridgeConfigWrap.classList.remove('hidden');
@@ -1203,7 +1230,7 @@
         const resp = await fetch(mediaApiUrl('/api/media/download'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ url, format: dlFormat, max_height: maxHeight }),
+          body: JSON.stringify({ url, format: dlFormat, max_height: maxHeight, browser_cookies: getCookieBrowser() }),
         });
         if (resp.status === 404) {
           setMediaBackendUnavailable();
@@ -1953,7 +1980,7 @@
                 const resp = await fetch(mediaApiUrl('/api/tiktok/extract-hook'), {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ url: v.share_url, caption: v.title || '' }),
+                  body: JSON.stringify({ url: v.share_url, caption: v.title || '', browser_cookies: getCookieBrowser() }),
                 });
                 if (resp.ok) {
                   const data = await resp.json();
@@ -2031,7 +2058,7 @@
       const resp = await fetch(mediaApiUrl('/api/tiktok/public'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ handle }),
+        body: JSON.stringify({ handle, browser_cookies: getCookieBrowser() }),
       });
       const data = await resp.json();
       if (!resp.ok) {

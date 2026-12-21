@@ -577,6 +577,17 @@
               </button>
             </div>
           </div>
+          <div class="dl-cookie-row">
+            <label class="bridge-label" for="dlBrowserCookies" style="margin-bottom:0">Browser cookies <span class="q-opt">Optional · uses logged-in session</span></label>
+            <select id="dlBrowserCookies" class="q-select q-select-sm" aria-label="Browser cookies for yt-dlp">
+              <option value="">None</option>
+              <option value="chrome">Chrome</option>
+              <option value="edge">Edge</option>
+              <option value="brave">Brave</option>
+              <option value="firefox">Firefox</option>
+              <option value="opera">Opera</option>
+            </select>
+          </div>
           <div id="dlStatusNote" class="dl-status-note" role="status">Checking yt-dlp &amp; ffmpeg status...</div>
           <div id="bridgeConfigWrap" class="bridge-wrap hidden">
             <label class="bridge-label" for="bridgeUrlInput">PC Media Server URL (Cloudflare Tunnel)</label>
