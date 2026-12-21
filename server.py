@@ -9,6 +9,7 @@ Uses only Python standard library (no pip installs required).
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -171,6 +172,206 @@ def supabase_request(path: str, method: str = "GET", payload: Any = None, extra_
     with urllib.request.urlopen(req, timeout=20) as resp:
         raw = resp.read().decode("utf-8")
         return json.loads(raw) if raw else None
+
+
+def parse_vtt_first_seconds(vtt_text: str, max_sec: float = 5.8) -> str:
+    """Extract spoken words occurring inside the first `max_sec` seconds from a WebVTT file."""
+    lines = vtt_text.splitlines()
+    snippets: list[str] = []
+    seen: set[str] = set()
+    in_range = False
+    ts_rx = re.compile(r"(?:(\d+):)?(\d+):(\d+(?:\.\d+)?)\s*-->")
+
+    for raw in lines:
+        line = raw.strip()
+        if not line or line.startswith("WEBVTT") or line.startswith("NOTE") or line.startswith("Kind:") or line.startswith("Language:"):
+            continue
+        m = ts_rx.search(line)
+        if m:
+            hrs = int(m.group(1) or 0)
+            mins = int(m.group(2) or 0)
+            secs = float(m.group(3) or 0)
+            start_s = hrs * 3600 + mins * 60 + secs
+            in_range = start_s <= max_sec
+            continue
+        if in_range and not re.fullmatch(r"\d+", line):
+            cleaned = re.sub(r"<[^>]+>", "", line).strip()
+            cleaned = re.sub(r"\s+", " ", cleaned)
+            if cleaned and cleaned not in seen:
+                seen.add(cleaned)
+                snippets.append(cleaned)
+    return " ".join(snippets).strip()
+
+
+def extract_hook_from_video(video_url: str, fallback_caption: str = "") -> dict[str, Any]:
+    """Extract the real opening hook from the first ~5 seconds of a TikTok/YouTube video.
+
+    Priority:
+      1. Auto/manual VTT subtitles for 0-5.8s (fast, exact spoken words).
+      2. Gemini multimodal audio+frame (if GEMINI_API_KEY is configured).
+      3. OpenAI-compatible vision check on 2 opening frames (0.5s & 2.5s) for on-screen text hooks.
+      4. Fallback to video caption with clear source label.
+    """
+    caps = get_media_capabilities()
+    if not caps["yt_dlp"]:
+        raise RuntimeError("yt-dlp is not installed on the local server.")
+    ffmpeg_exe = caps.get("ffmpeg_exe")
+
+    with tempfile.TemporaryDirectory(prefix="ariom_hook_") as tmpdir:
+        spoken_hook = ""
+        on_screen_hook = ""
+        source = ""
+
+        # 1. Try extracting VTT subtitles (0-5.8s) without downloading full video
+        sub_tmpl = os.path.join(tmpdir, "sub")
+        sub_cmd = [
+            *caps["yt_dlp_cmd"],
+            "--no-warnings",
+            "--no-playlist",
+            "--skip-download",
+            "--write-subs",
+            "--write-auto-subs",
+            "--sub-langs",
+            "en.*,en,eng.*",
+            "--sub-format",
+            "vtt",
+            "-o",
+            sub_tmpl,
+        ]
+        if caps.get("node_exe"):
+            sub_cmd.extend(["--js-runtimes", "node"])
+        sub_cmd.append(video_url)
+        subprocess.run(sub_cmd, capture_output=True, text=True, timeout=30)
+
+        vtt_files = list(Path(tmpdir).glob("*.vtt"))
+        if vtt_files:
+            vtt_text = vtt_files[0].read_text(encoding="utf-8", errors="replace")
+            spoken_hook = parse_vtt_first_seconds(vtt_text, max_sec=5.8)
+            if spoken_hook:
+                source = "subtitles (0–5s)"
+
+        # 2. If no subtitles OR we want on-screen text hook, download video and grab first 5s
+        if not spoken_hook and ffmpeg_exe:
+            vid_tmpl = os.path.join(tmpdir, "clip.%(ext)s")
+            vid_cmd = [
+                *caps["yt_dlp_cmd"],
+                "--no-warnings",
+                "--no-playlist",
+                "-f",
+                "worst[ext=mp4]/best[ext=mp4]/best",
+                "-o",
+                vid_tmpl,
+            ]
+            if caps.get("node_exe"):
+                vid_cmd.extend(["--js-runtimes", "node"])
+            vid_cmd.append(video_url)
+            vid_proc = subprocess.run(vid_cmd, capture_output=True, text=True, timeout=45)
+            vid_files = [
+                f for f in Path(tmpdir).iterdir()
+                if f.is_file() and f.name.startswith("clip.") and f.suffix.lower() not in (".part", ".ytdl")
+            ]
+            if vid_proc.returncode == 0 and vid_files:
+                clip = vid_files[0]
+                gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+                if gemini_key:
+                    # Trim first 6s audio -> mp3 and send to Gemini multimodal
+                    audio_path = Path(tmpdir) / "first6s.mp3"
+                    subprocess.run(
+                        [ffmpeg_exe, "-y", "-i", str(clip), "-t", "6", "-vn", "-acodec", "libmp3lame", "-q:a", "4", str(audio_path)],
+                        capture_output=True,
+                        timeout=30,
+                    )
+                    if audio_path.is_file():
+                        b64_audio = base64.b64encode(audio_path.read_bytes()).decode("ascii")
+                        model = os.environ.get("GEMINI_MODEL", DEFAULT_GEMINI_MODEL).strip() or DEFAULT_GEMINI_MODEL
+                        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+                        body = {
+                            "contents": [{
+                                "parts": [
+                                    {"text": "Transcribe ONLY the exact opening hook spoken in this 6-second clip. Return plain text only, no quotes or commentary."},
+                                    {"inlineData": {"mimeType": "audio/mpeg", "data": b64_audio}},
+                                ]
+                            }]
+                        }
+                        req = urllib.request.Request(
+                            url,
+                            data=json.dumps(body).encode("utf-8"),
+                            headers={"Content-Type": "application/json", "x-goog-api-key": gemini_key},
+                            method="POST",
+                        )
+                        try:
+                            with urllib.request.urlopen(req, timeout=30) as r:
+                                gdata = json.loads(r.read().decode("utf-8"))
+                            txt = (((gdata.get("candidates") or [{}])[0].get("content") or {}).get("parts") or [{}])[0].get("text", "").strip()
+                            if txt:
+                                spoken_hook = txt
+                                source = "audio transcription (0–5s)"
+                        except Exception:
+                            pass
+
+                # Extract opening frames (0.6s and 2.5s) to read any on-screen text hook via OpenAI-compatible vision
+                cfg = get_config()
+                if not spoken_hook and cfg["provider"] == "openai" and cfg["api_key"]:
+                    frames_b64 = []
+                    for ts in ("0.6", "2.5"):
+                        fp = Path(tmpdir) / f"f_{ts}.jpg"
+                        subprocess.run(
+                            [ffmpeg_exe, "-y", "-ss", ts, "-i", str(clip), "-frames:v", "1", "-q:v", "5", str(fp)],
+                            capture_output=True,
+                            timeout=20,
+                        )
+                        if fp.is_file():
+                            frames_b64.append(base64.b64encode(fp.read_bytes()).decode("ascii"))
+                    if frames_b64:
+                        content_parts: list[dict[str, Any]] = [
+                            {
+                                "type": "text",
+                                "text": (
+                                    "Look at these opening frames from the first 3 seconds of a TikTok video. "
+                                    "Read the EXACT on-screen hook text / headline shown in the video (ignore UI icons, usernames, or watermarks). "
+                                    "Return strictly JSON: {\"hook\": \"exact text or empty string if none\"}."
+                                ),
+                            }
+                        ]
+                        for b64 in frames_b64:
+                            content_parts.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}})
+                        req = urllib.request.Request(
+                            f"{cfg['base_url']}/chat/completions",
+                            data=json.dumps({
+                                "model": cfg["model"],
+                                "temperature": 0.1,
+                                "response_format": {"type": "json_object"},
+                                "messages": [{"role": "user", "content": content_parts}],
+                            }).encode("utf-8"),
+                            headers={
+                                "Content-Type": "application/json",
+                                "Authorization": f"Bearer {cfg['api_key']}",
+                                "User-Agent": "Ariom/1.0",
+                            },
+                            method="POST",
+                        )
+                        try:
+                            with urllib.request.urlopen(req, timeout=30) as r:
+                                odata = json.loads(r.read().decode("utf-8"))
+                            parsed = extract_json(((odata.get("choices") or [{}])[0].get("message") or {}).get("content", "{}"))
+                            txt = str(parsed.get("hook") or "").strip()
+                            if txt:
+                                on_screen_hook = txt
+                                source = "on-screen hook (0–3s frames)"
+                        except Exception:
+                            pass
+
+        final_hook = spoken_hook or on_screen_hook or fallback_caption.strip()
+        if not source:
+            source = "caption fallback (no subtitles/text hook found in first 5s)"
+
+        return {
+            "hook": final_hook,
+            "spoken_hook": spoken_hook,
+            "on_screen_hook": on_screen_hook,
+            "source": source,
+            "used_fallback": not bool(spoken_hook or on_screen_hook),
+        }
 
 
 def sync_public_tiktok_handle(handle: str, max_count: int = 15) -> dict[str, Any]:
@@ -1128,7 +1329,7 @@ class AriomHandler(SimpleHTTPRequestHandler):
 
     def do_POST(self) -> None:
         route = self.path.split("?", 1)[0]
-        if route not in ("/api/rate", "/api/script/questions", "/api/script/generate", "/api/script/review", "/api/media/info", "/api/media/download", "/api/profile", "/api/history", "/api/tiktok/public"):
+        if route not in ("/api/rate", "/api/script/questions", "/api/script/generate", "/api/script/review", "/api/media/info", "/api/media/download", "/api/profile", "/api/history", "/api/tiktok/public", "/api/tiktok/extract-hook"):
             self._send_json(404, {"error": "Not found"})
             return
 
@@ -1145,6 +1346,19 @@ class AriomHandler(SimpleHTTPRequestHandler):
         allowed_models = GEMINI_MODELS if cfg["provider"] == "gemini" else OPENAI_MODELS
         if requested_model and (requested_model in allowed_models or re.fullmatch(r"[a-zA-Z0-9._-]{2,64}", requested_model)):
             cfg = {**cfg, "model": requested_model}
+
+        if route == "/api/tiktok/extract-hook":
+            video_url = str(payload.get("url", "")).strip()
+            caption = str(payload.get("caption", "")).strip()
+            if not is_valid_media_url(video_url):
+                self._send_json(400, {"error": "Enter a valid TikTok or YouTube video URL."})
+                return
+            try:
+                res = extract_hook_from_video(video_url, fallback_caption=caption)
+                self._send_json(200, res)
+            except Exception as exc:
+                self._send_json(502, {"error": str(exc)})
+            return
 
         if route == "/api/tiktok/public":
             handle = str(payload.get("handle", "")).strip()

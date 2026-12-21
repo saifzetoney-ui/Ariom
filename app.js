@@ -1882,14 +1882,40 @@
           })
           .join('');
         ttVideosList.querySelectorAll('.tt-analyze-btn').forEach((btn) => {
-          btn.addEventListener('click', () => {
+          btn.addEventListener('click', async () => {
             const v = videos[Number(btn.dataset.vidIdx)];
-            if (!v || !v.title) return;
+            if (!v) return;
+            const origText = btn.textContent;
+            btn.disabled = true;
+            btn.textContent = 'Watching 0–5s...';
+            let grabbedHook = v.title || '';
+            let hookSource = 'caption';
+            try {
+              if (v.share_url) {
+                const resp = await fetch('/api/tiktok/extract-hook', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ url: v.share_url, caption: v.title || '' }),
+                });
+                if (resp.ok) {
+                  const data = await resp.json();
+                  if (data.hook) grabbedHook = data.hook;
+                  if (data.source) hookSource = data.source;
+                }
+              }
+            } catch {
+              // fallback to caption if local server endpoint isn't reachable
+            } finally {
+              btn.disabled = false;
+              btn.textContent = origText;
+            }
+            if (!grabbedHook) return;
             currentPlatform = 'tiktok';
             syncPlatformButtons();
-            hookInput.value = v.title;
+            hookInput.value = grabbedHook;
             updateEditorStats();
             switchMode('hook');
+            showToast(`Hook grabbed from ${hookSource}`);
             runAnalysis();
           });
         });
