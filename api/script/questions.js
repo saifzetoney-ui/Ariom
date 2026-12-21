@@ -1,4 +1,4 @@
-import { PLATFORM_LABELS, callLlmJson, getConfig, parseBody } from '../_lib.js';
+import { PLATFORM_LABELS, callLlmJson, formatProfileContext, getConfig, parseBody } from '../_lib.js';
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
@@ -19,11 +19,12 @@ export default async function handler(req, res) {
 
   if (!topic) return res.status(400).json({ error: 'Topic is required before generating follow-up questions.' });
 
+  const profileCtx = formatProfileContext(payload.profile, payload.analytics);
   const inspBlock = inspiration ? `\nINSPIRATION SCRIPT:\n"""${inspiration}"""\n` : '';
   const prompt = [
     'You are an expert short-form video scriptwriter and retention strategist.',
     `Before writing a script for ${PLATFORM_LABELS[platform]}, ask EXACTLY 3 sharp, specific clarifying questions.`,
-    '',
+    profileCtx,
     `TOPIC:\n"""${topic}"""`,
     inspBlock,
     'Return ONLY valid JSON:',

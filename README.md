@@ -21,3 +21,5 @@ A clean, local-first social media suite for short-form creators:
    python server.py
    ```
 4. Open `http://localhost:8080`.
+
+> The Media Downloader runs on the local server (`yt-dlp` + `ffmpeg`). The hosted Vercel preview has no media engine and shows a local-only notice in the Downloader tab instead.

@@ -35,7 +35,7 @@ export default async function handler(req, res) {
     ? `\nINSPIRATION SCRIPT (mode: ${inspirationMode} — borrow structure/pacing ONLY, do NOT copy phrases):\n"""${inspiration}"""\n`
     : '\nINSPIRATION SCRIPT: None provided.\n';
 
-  const profileCtx = formatProfileContext(payload.profile);
+  const profileCtx = formatProfileContext(payload.profile, payload.analytics);
   const prompt = [
     'You are an expert short-form video scriptwriter and retention editor.',
     `Write AND review a complete, ready-to-film script for: ${PLATFORM_LABELS[platform]}.`,

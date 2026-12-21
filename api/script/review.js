@@ -1,4 +1,4 @@
-import { PLATFORM_LABELS, callLlmJson, getConfig, parseBody, scoreToGrade } from '../_lib.js';
+import { PLATFORM_LABELS, callLlmJson, formatProfileContext, getConfig, parseBody, scoreToGrade } from '../_lib.js';
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
@@ -20,11 +20,12 @@ export default async function handler(req, res) {
   if (!script) return res.status(400).json({ error: 'Paste your script to review it.' });
   if (script.length > 5000) return res.status(400).json({ error: 'Script must be 5,000 characters or fewer.' });
 
+  const profileCtx = formatProfileContext(payload.profile, payload.analytics);
   const prompt = [
     'You are an expert short-form video retention editor and script critic.',
     `Review this EXISTING script for: ${PLATFORM_LABELS[platform]}.`,
     `Goal / CTA: ${goal || 'Maximize retention and engagement'}`,
-    '',
+    profileCtx,
     `EXISTING SCRIPT:\n"""${script}"""`,
     '',
     'Return ONLY valid JSON with this exact shape:',

@@ -886,7 +886,15 @@ class AriomHandler(SimpleHTTPRequestHandler):
             return
         if route == "/api/media/status":
             caps = get_media_capabilities()
-            self._send_json(200, {"yt_dlp": caps["yt_dlp"], "ffmpeg": caps["ffmpeg"]})
+            self._send_json(
+                200,
+                {
+                    "available": True,
+                    "mode": "local",
+                    "yt_dlp": caps["yt_dlp"],
+                    "ffmpeg": caps["ffmpeg"],
+                },
+            )
             return
         if route == "/api/profile":
             sb = get_supabase_config()

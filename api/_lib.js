@@ -89,21 +89,39 @@ export async function supabaseRequest(path, options = {}, sb = getSupabaseConfig
   return text ? JSON.parse(text) : null;
 }
 
-export function formatProfileContext(profile) {
-  if (!profile || typeof profile !== 'object') return '';
+export function formatProfileContext(profile, analytics = null) {
   const parts = [];
-  if (profile.tiktok_handle) parts.push(`TikTok account: ${profile.tiktok_handle}`);
-  if (profile.niche) parts.push(`Niche: ${profile.niche}`);
-  if (profile.follower_range) parts.push(`Size: ${profile.follower_range}`);
-  if (profile.about) parts.push(`About: ${profile.about}`);
-  if (profile.audience) parts.push(`Target audience: ${profile.audience}`);
-  if (profile.tone) parts.push(`Preferred tone: ${profile.tone}`);
-  if (profile.primary_goal) parts.push(`Primary goal: ${profile.primary_goal}`);
-  if (profile.goal_target) parts.push(`90-day target: ${profile.goal_target}`);
-  if (profile.post_frequency) parts.push(`Posting cadence: ${profile.post_frequency}`);
-  if (profile.bottleneck) parts.push(`Current bottleneck: ${profile.bottleneck}`);
+  if (profile && typeof profile === 'object') {
+    if (profile.tiktok_handle) parts.push(`TikTok account: ${profile.tiktok_handle}`);
+    if (profile.niche) parts.push(`Niche: ${profile.niche}`);
+    if (profile.follower_range) parts.push(`Size: ${profile.follower_range}`);
+    if (profile.about) parts.push(`About: ${profile.about}`);
+    if (profile.audience) parts.push(`Target audience: ${profile.audience}`);
+    if (profile.tone) parts.push(`Preferred tone: ${profile.tone}`);
+    if (profile.primary_goal) parts.push(`Primary goal: ${profile.primary_goal}`);
+    if (profile.goal_target) parts.push(`90-day target: ${profile.goal_target}`);
+    if (profile.post_frequency) parts.push(`Posting cadence: ${profile.post_frequency}`);
+    if (profile.bottleneck) parts.push(`Current bottleneck: ${profile.bottleneck}`);
+  }
+  if (analytics && analytics.connected && analytics.connection) {
+    const c = analytics.connection;
+    const s = analytics.summary || {};
+    parts.push(
+      `REAL TIKTOK STATS (official API): @${String(c.username || '').replace(/^@/, '')}, ${Number(c.follower_count || 0).toLocaleString()} followers, ${Number(c.likes_count || 0).toLocaleString()} total likes, ${Number(c.video_count || 0)} videos, avg ${Number(s.avg_views || 0).toLocaleString()} views/video, avg ${Number(s.avg_engagement_rate || 0)}% engagement`
+    );
+    if (Array.isArray(s.top_videos) && s.top_videos.length > 0) {
+      parts.push(
+        `Top performing videos: ${s.top_videos.map((v) => `"${v.title}" (${Number(v.view_count || 0).toLocaleString()} views, ${v.eng_rate}%)`).join(' | ')}`
+      );
+    }
+    if (Array.isArray(s.low_videos) && s.low_videos.length > 0) {
+      parts.push(
+        `Lowest performing videos: ${s.low_videos.map((v) => `"${v.title}" (${Number(v.view_count || 0).toLocaleString()} views, ${v.eng_rate}%)`).join(' | ')}`
+      );
+    }
+  }
   if (parts.length === 0) return '';
-  return `\nCREATOR ACCOUNT CONTEXT (tailor feedback & rewrites to this creator):\n- ${parts.join('\n- ')}\n`;
+  return `\nCREATOR ACCOUNT CONTEXT (tailor feedback, scores & rewrites to this creator's audience, goals, and real performance data):\n- ${parts.join('\n- ')}\n`;
 }
 
 export async function callLlmJson(systemPrompt, userPrompt, cfg) {

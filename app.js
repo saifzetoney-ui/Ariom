@@ -63,6 +63,7 @@
   let lastResult = null;
   let history = loadHistory();
   let creatorProfile = null;
+  let tiktokAnalytics = null;
   let apiConfigured = false;
   let apiModel = 'gpt-6-luna';
   let apiProvider = 'openai';
@@ -601,7 +602,13 @@
       const resp = await fetch('/api/rate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ hook: text, platform: currentPlatform, model: apiModel, profile: creatorProfile }),
+        body: JSON.stringify({
+          hook: text,
+          platform: currentPlatform,
+          model: apiModel,
+          profile: creatorProfile,
+          analytics: tiktokAnalytics,
+        }),
       });
       const data = await resp.json();
       if (reqId !== activeRequestId) return;
@@ -884,6 +891,7 @@
   };
   let dlQualities = [...SOURCE_DEFAULTS.tiktok.qualities];
   let dlAutoFetchTimer = null;
+  let mediaBackend = 'unknown';
 
   function setDlSource(source, resetQualities = true) {
     dlSource = source === 'youtube' ? 'youtube' : 'tiktok';
@@ -951,6 +959,10 @@
 
   async function fetchVideoInfo(url) {
     if (!url) return;
+    if (mediaBackend === 'unavailable') {
+      showToast('Downloads run in the local app — start server.py first.');
+      return;
+    }
     showDlError('');
     if (dlInfoBtn) {
       dlInfoBtn.disabled = true;
@@ -962,6 +974,10 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url }),
       });
+      if (resp.status === 404) {
+        setMediaBackendUnavailable();
+        return;
+      }
       const data = await resp.json();
       if (!resp.ok) {
         showDlError(data.error || 'Could not load video info.');
@@ -982,6 +998,10 @@
       }
       dlPreviewCard.classList.remove('hidden');
     } catch {
+      if (mediaBackend !== 'ready') {
+        setMediaBackendUnavailable();
+        return;
+      }
       showDlError('Could not reach /api/media/info.');
     } finally {
       if (dlInfoBtn) {
@@ -1005,14 +1025,41 @@
     });
   }
 
+  const analyticsView = document.getElementById('analyticsView');
+  const ttStatusBanner = document.getElementById('ttStatusBanner');
+  const ttDisconnectedCard = document.getElementById('ttDisconnectedCard');
+  const ttConnectedWrap = document.getElementById('ttConnectedWrap');
+  const ttOauthNote = document.getElementById('ttOauthNote');
+  const ttAvatar = document.getElementById('ttAvatar');
+  const ttDisplayName = document.getElementById('ttDisplayName');
+  const ttUsername = document.getElementById('ttUsername');
+  const ttBio = document.getElementById('ttBio');
+  const ttSyncBtn = document.getElementById('ttSyncBtn');
+  const ttDisconnectBtn = document.getElementById('ttDisconnectBtn');
+  const ttKpiFollowers = document.getElementById('ttKpiFollowers');
+  const ttKpiLikes = document.getElementById('ttKpiLikes');
+  const ttKpiVideos = document.getElementById('ttKpiVideos');
+  const ttKpiAvgViews = document.getElementById('ttKpiAvgViews');
+  const ttVideoCount = document.getElementById('ttVideoCount');
+  const ttVideosList = document.getElementById('ttVideosList');
+
+  function formatCompact(n) {
+    const num = Number(n || 0);
+    if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1)}M`;
+    if (num >= 1_000) return `${(num / 1_000).toFixed(1)}K`;
+    return String(num);
+  }
+
   function switchMode(mode) {
     hookView.classList.toggle('hidden', mode !== 'hook');
     scriptView.classList.toggle('hidden', mode !== 'script');
+    analyticsView?.classList.toggle('hidden', mode !== 'analytics');
     downloadView.classList.toggle('hidden', mode !== 'download');
     document.querySelectorAll('.mode-tab').forEach((tab) => {
       tab.classList.toggle('active', tab.dataset.mode === mode);
     });
     if (mode === 'download') checkMediaStatus();
+    if (mode === 'analytics') loadTikTokAnalytics();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
@@ -1026,11 +1073,34 @@
     dlError.classList.remove('hidden');
   }
 
+  function setMediaBackendUnavailable() {
+    mediaBackend = 'unavailable';
+    if (dlStatusNote) {
+      dlStatusNote.classList.add('local-only');
+      dlStatusNote.innerHTML =
+        'Downloads run in the local app — start the local server with <code>python server.py</code> and open ' +
+        '<a href="http://localhost:8080" target="_blank" rel="noopener">localhost:8080</a>.';
+    }
+    if (dlQualityHint) dlQualityHint.textContent = 'Exact pixel resolutions load in the local app';
+    if (dlPreviewCard) dlPreviewCard.classList.add('hidden');
+    showDlError('');
+  }
+
   async function checkMediaStatus() {
     try {
       const resp = await fetch('/api/media/status', { cache: 'no-store' });
       if (!resp.ok) throw new Error('status failed');
       const data = await resp.json();
+      if (data.available === false || data.mode === 'local-only') {
+        setMediaBackendUnavailable();
+        return;
+      }
+      const wasUnavailable = mediaBackend === 'unavailable';
+      mediaBackend = 'ready';
+      if (dlStatusNote) dlStatusNote.classList.remove('local-only');
+      if (wasUnavailable && dlQualityHint) {
+        dlQualityHint.textContent = 'Paste a TikTok or YouTube link to load exact pixels';
+      }
       if (!data.yt_dlp) {
         dlStatusNote.textContent = 'yt-dlp missing on server — run: pip install yt-dlp';
       } else if (!data.ffmpeg) {
@@ -1039,9 +1109,13 @@
         dlStatusNote.textContent = 'yt-dlp & ffmpeg ready · MP3 extracts the full video audio (voice + music + SFX).';
       }
     } catch {
-      dlStatusNote.textContent = 'Media status unavailable — check local server.';
+      setMediaBackendUnavailable();
     }
   }
+
+  window.addEventListener('focus', () => {
+    if (downloadView && !downloadView.classList.contains('hidden')) checkMediaStatus();
+  });
 
   document.querySelectorAll('.format-pill').forEach((pill) => {
     pill.addEventListener('click', () => {
@@ -1077,6 +1151,10 @@
         dlUrlInput.focus();
         return;
       }
+      if (mediaBackend === 'unavailable') {
+        showToast('Downloads run in the local app — start server.py first.');
+        return;
+      }
       showDlError('');
       dlStartBtn.disabled = true;
       const label = dlStartBtn.querySelector('span');
@@ -1090,6 +1168,11 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ url, format: dlFormat, max_height: maxHeight }),
         });
+        if (resp.status === 404) {
+          setMediaBackendUnavailable();
+          showToast('Downloads run in the local app — start server.py first.');
+          return;
+        }
         if (!resp.ok) {
           let errMsg = 'Download failed.';
           try {
@@ -1113,6 +1196,10 @@
         setTimeout(() => URL.revokeObjectURL(objUrl), 4000);
         showToast(`Downloaded ${fname}`);
       } catch {
+        if (mediaBackend !== 'ready') {
+          setMediaBackendUnavailable();
+          return;
+        }
         showDlError('Could not reach /api/media/download.');
       } finally {
         dlStartBtn.disabled = false;
@@ -1277,6 +1364,8 @@
             platform: scriptPlatform.value,
             inspiration: scriptInspiration.value.trim(),
             model: apiModel,
+            profile: creatorProfile,
+            analytics: tiktokAnalytics,
           }),
         });
         const data = await resp.json();
@@ -1324,6 +1413,7 @@
             answers: collectFollowupAnswers(),
             model: apiModel,
             profile: creatorProfile,
+            analytics: tiktokAnalytics,
           }),
         });
         const data = await resp.json();
@@ -1388,6 +1478,8 @@
             platform: reviewPlatform ? reviewPlatform.value : 'tiktok',
             goal: reviewGoal ? reviewGoal.value.trim() : '',
             model: apiModel,
+            profile: creatorProfile,
+            analytics: tiktokAnalytics,
           }),
         });
         const data = await resp.json();
@@ -1721,10 +1813,163 @@
     }).catch(() => {});
   });
 
+  function renderTikTokAnalytics(data) {
+    tiktokAnalytics = data && data.connected ? data : null;
+    if (ttOauthNote) {
+      if (!data?.supabase_configured) {
+        ttOauthNote.textContent = 'Supabase not configured yet — add SUPABASE_URL & SUPABASE_SERVICE_ROLE_KEY.';
+      } else if (!data?.oauth_configured) {
+        ttOauthNote.textContent = 'Add TIKTOK_CLIENT_KEY & TIKTOK_CLIENT_SECRET to Vercel Environment Variables to enable OAuth.';
+      } else {
+        ttOauthNote.textContent = 'TikTok OAuth ready · Redirect URI: /api/tiktok/callback';
+      }
+    }
+
+    if (!data || !data.connected || !data.connection) {
+      ttDisconnectedCard?.classList.remove('hidden');
+      ttConnectedWrap?.classList.add('hidden');
+      return;
+    }
+
+    ttDisconnectedCard?.classList.add('hidden');
+    ttConnectedWrap?.classList.remove('hidden');
+    const c = data.connection;
+    const s = data.summary || {};
+
+    if (ttAvatar) {
+      if (c.avatar_url) {
+        ttAvatar.src = c.avatar_url;
+        ttAvatar.classList.remove('hidden');
+      } else {
+        ttAvatar.classList.add('hidden');
+      }
+    }
+    if (ttDisplayName) ttDisplayName.textContent = c.display_name || c.username || 'TikTok Creator';
+    if (ttUsername) ttUsername.textContent = c.username ? `@${String(c.username).replace(/^@/, '')}` : 'Connected';
+    if (ttBio) ttBio.textContent = c.bio_description || '';
+    if (ttKpiFollowers) ttKpiFollowers.textContent = formatCompact(c.follower_count);
+    if (ttKpiLikes) ttKpiLikes.textContent = formatCompact(c.likes_count);
+    if (ttKpiVideos) ttKpiVideos.textContent = formatCompact(c.video_count);
+    if (ttKpiAvgViews) ttKpiAvgViews.textContent = formatCompact(s.avg_views || 0);
+
+    const videos = Array.isArray(data.videos) ? data.videos : [];
+    if (ttVideoCount) ttVideoCount.textContent = `${videos.length} ${videos.length === 1 ? 'video' : 'videos'}`;
+    if (ttVideosList) {
+      if (videos.length === 0) {
+        ttVideosList.innerHTML =
+          '<div class="history-empty">No videos synced yet. Make sure the <code>video.list</code> scope is enabled in your TikTok Developer App, then click <strong>Sync now</strong>.</div>';
+      } else {
+        ttVideosList.innerHTML = videos
+          .map((v, idx) => {
+            const views = Number(v.view_count || 0);
+            const likes = Number(v.like_count || 0);
+            const comments = Number(v.comment_count || 0);
+            const shares = Number(v.share_count || 0);
+            const eng = views > 0 ? (((likes + comments + shares) / views) * 100).toFixed(1) : '0.0';
+            const title = v.title || 'Untitled TikTok';
+            return `
+              <div class="tt-video-row">
+                ${v.cover_image_url ? `<img class="tt-video-thumb" src="${escapeHtml(v.cover_image_url)}" alt="" />` : '<div class="tt-video-thumb"></div>'}
+                <div>
+                  <div class="tt-video-title">${escapeHtml(title)}</div>
+                  <div class="tt-video-stats">
+                    <span>${formatCompact(views)} views</span>
+                    <span>${formatCompact(likes)} likes</span>
+                    <span>${formatCompact(comments)} comments</span>
+                    <span>${formatCompact(shares)} shares</span>
+                    <span>${eng}% eng</span>
+                  </div>
+                </div>
+                <button class="btn-secondary tt-analyze-btn" type="button" data-vid-idx="${idx}">Analyze hook →</button>
+              </div>
+            `;
+          })
+          .join('');
+        ttVideosList.querySelectorAll('.tt-analyze-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const v = videos[Number(btn.dataset.vidIdx)];
+            if (!v || !v.title) return;
+            currentPlatform = 'tiktok';
+            syncPlatformButtons();
+            hookInput.value = v.title;
+            updateEditorStats();
+            switchMode('hook');
+            runAnalysis();
+          });
+        });
+      }
+    }
+  }
+
+  async function loadTikTokAnalytics() {
+    try {
+      const resp = await fetch('/api/tiktok/analytics', { cache: 'no-store' });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      renderTikTokAnalytics(data);
+    } catch {
+      // ignore offline
+    }
+  }
+
+  ttSyncBtn?.addEventListener('click', async () => {
+    ttSyncBtn.disabled = true;
+    ttSyncBtn.textContent = 'Syncing...';
+    try {
+      const resp = await fetch('/api/tiktok/analytics', { method: 'POST' });
+      const data = await resp.json();
+      if (!resp.ok) {
+        if (ttStatusBanner) {
+          ttStatusBanner.textContent = data.error || 'Sync failed.';
+          ttStatusBanner.classList.remove('hidden');
+        }
+        return;
+      }
+      ttStatusBanner?.classList.add('hidden');
+      renderTikTokAnalytics(data);
+      showToast('Synced latest TikTok stats');
+    } catch {
+      showToast('Could not sync TikTok stats');
+    } finally {
+      ttSyncBtn.disabled = false;
+      ttSyncBtn.textContent = 'Sync now';
+    }
+  });
+
+  ttDisconnectBtn?.addEventListener('click', async () => {
+    try {
+      await fetch('/api/tiktok/analytics', { method: 'DELETE' });
+      renderTikTokAnalytics({ oauth_configured: true, supabase_configured: true, connected: false, videos: [] });
+      showToast('Disconnected TikTok account');
+    } catch {
+      showToast('Could not disconnect account');
+    }
+  });
+
+  function handleTikTokQueryParams() {
+    const params = new URLSearchParams(window.location.search);
+    const ttState = params.get('tiktok');
+    if (!ttState) return;
+    if (ttState === 'connected') {
+      switchMode('analytics');
+      showToast('TikTok connected & synced!');
+    } else if (ttState === 'error') {
+      switchMode('analytics');
+      const reason = params.get('reason') || 'Authorization failed';
+      if (ttStatusBanner) {
+        ttStatusBanner.textContent = `TikTok connection error: ${reason}`;
+        ttStatusBanner.classList.remove('hidden');
+      }
+    }
+    window.history.replaceState({}, '', window.location.pathname);
+  }
+
   // Initial state
   updateEditorStats();
   renderHistory();
   checkApiStatus();
   loadProfile();
   loadServerHistory();
+  loadTikTokAnalytics();
+  handleTikTokQueryParams();
 })();

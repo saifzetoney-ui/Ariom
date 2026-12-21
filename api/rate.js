@@ -19,7 +19,7 @@ export default async function handler(req, res) {
   if (!hook) return res.status(400).json({ error: 'Hook text is required' });
   if (hook.length > 500) return res.status(400).json({ error: 'Hook text must be 500 characters or fewer' });
 
-  const profileCtx = formatProfileContext(payload.profile);
+  const profileCtx = formatProfileContext(payload.profile, payload.analytics);
   const prompt = [
     'You are a sharp short-form social media strategist and copy editor.',
     `Evaluate this opening hook for: ${PLATFORM_LABELS[platform]}.`,

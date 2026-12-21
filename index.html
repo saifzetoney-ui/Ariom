@@ -26,6 +26,7 @@
       <nav class="mode-switch" aria-label="Tool mode">
         <button class="mode-tab active" data-mode="hook" type="button">Hook Analyzer</button>
         <button class="mode-tab" data-mode="script" type="button">Script Maker &amp; Reviewer</button>
+        <button class="mode-tab" data-mode="analytics" type="button">Analytics</button>
         <button class="mode-tab" data-mode="download" type="button">Downloader</button>
       </nav>
 
@@ -422,6 +423,98 @@
       </section>
     </div>
 
+    <!-- Official TikTok Analytics View -->
+    <div id="analyticsView" class="hidden">
+      <section class="hero">
+        <div class="eyebrow-pill">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 3v18h18"></path>
+            <path d="m19 9-5 5-4-4-3 3"></path>
+          </svg>
+          <span>Official TikTok OAuth + Display API</span>
+        </div>
+        <h1>TikTok <span>Analytics</span></h1>
+        <p class="hero-lead">Connect your official TikTok account to inspect your real video performance—and let Ariom AI learn from your top hits when rating hooks and writing scripts.</p>
+      </section>
+
+      <div id="ttStatusBanner" class="api-notice hidden" role="alert" style="margin-bottom:16px"></div>
+
+      <section id="ttDisconnectedCard" class="card tt-connect-card">
+        <div class="empty-icon" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+            <circle cx="9" cy="7" r="4"></circle>
+            <line x1="19" y1="8" x2="19" y2="14"></line>
+            <line x1="22" y1="11" x2="16" y2="11"></line>
+          </svg>
+        </div>
+        <h3>Connect your TikTok account</h3>
+        <p id="ttConnectDesc">Authorize read-only access to your profile stats and recent videos (`user.info.basic`, `user.info.stats`, `video.list`). Tokens are stored securely in Supabase.</p>
+        <div style="margin-top:18px;display:flex;justify-content:center;gap:10px;flex-wrap:wrap">
+          <a id="ttConnectBtn" class="btn-primary tt-connect-btn" href="/api/tiktok/login">
+            <span>Connect with TikTok</span>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5 12h14"></path>
+              <path d="m12 5 7 7-7 7"></path>
+            </svg>
+          </a>
+        </div>
+        <div id="ttOauthNote" class="ob-db-note" style="margin-top:14px">Checking TikTok OAuth configuration...</div>
+      </section>
+
+      <div id="ttConnectedWrap" class="hidden">
+        <section class="card tt-profile-card">
+          <div class="tt-profile-top">
+            <div class="tt-profile-id">
+              <img id="ttAvatar" class="tt-avatar hidden" alt="TikTok avatar" />
+              <div>
+                <div class="tt-name-row">
+                  <h2 id="ttDisplayName" class="tt-name">Creator</h2>
+                  <span id="ttUsername" class="source-badge ai">@handle</span>
+                </div>
+                <p id="ttBio" class="tt-bio"></p>
+              </div>
+            </div>
+            <div class="verdict-actions">
+              <button id="ttSyncBtn" class="btn-primary" type="button">Sync now</button>
+              <button id="ttDisconnectBtn" class="btn-secondary" type="button">Disconnect</button>
+            </div>
+          </div>
+
+          <div class="tt-kpi-grid">
+            <div class="tt-kpi">
+              <div class="tt-kpi-label">Followers</div>
+              <div id="ttKpiFollowers" class="tt-kpi-val">0</div>
+            </div>
+            <div class="tt-kpi">
+              <div class="tt-kpi-label">Total likes</div>
+              <div id="ttKpiLikes" class="tt-kpi-val">0</div>
+            </div>
+            <div class="tt-kpi">
+              <div class="tt-kpi-label">Videos</div>
+              <div id="ttKpiVideos" class="tt-kpi-val">0</div>
+            </div>
+            <div class="tt-kpi">
+              <div class="tt-kpi-label">Avg views</div>
+              <div id="ttKpiAvgViews" class="tt-kpi-val">0</div>
+            </div>
+          </div>
+          <div id="ttAiNote" class="tt-ai-note">AI tools automatically read your real top-performing videos &amp; engagement rate when scoring hooks and writing scripts.</div>
+        </section>
+
+        <section class="card" style="margin-top:18px">
+          <div class="section-head">
+            <div>
+              <h2>Recent videos</h2>
+              <p class="section-sub">Click <strong>Analyze hook →</strong> on any video caption to test or upgrade its opener.</p>
+            </div>
+            <span id="ttVideoCount" class="mono-muted">0 videos</span>
+          </div>
+          <div id="ttVideosList" class="tt-videos-list"></div>
+        </section>
+      </div>
+    </div>
+
     <!-- TikTok & YouTube MP4 / MP3 Downloader View -->
     <div id="downloadView" class="hidden">
       <section class="hero">
@@ -489,7 +582,7 @@
               </button>
             </div>
           </div>
-          <div id="dlStatusNote" class="dl-status-note">Checking yt-dlp &amp; ffmpeg status...</div>
+          <div id="dlStatusNote" class="dl-status-note" role="status">Checking yt-dlp &amp; ffmpeg status...</div>
         </div>
       </section>
 
@@ -538,7 +631,12 @@
         <div class="ob-step" data-step="1">
           <p class="ob-lead">Connect your TikTok handle so Ariom tailors every hook score, critique, and script to your actual account.</p>
 
-          <div class="q-block">
+          <a class="btn-secondary ob-oauth-btn" href="/api/tiktok/login">
+            <span>Connect official TikTok (OAuth analytics)</span>
+            <span aria-hidden="true">→</span>
+          </a>
+
+          <div class="q-block" style="margin-top:14px">
             <label class="q-label" for="obHandle">TikTok handle or profile link <span class="q-req">Required</span></label>
             <input id="obHandle" class="q-input" type="text" placeholder="@yourhandle or https://tiktok.com/@yourhandle" />
           </div>
