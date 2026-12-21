@@ -25,9 +25,18 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-ROOT_DIR = Path(__file__).resolve().parent
-ENV_PATH = ROOT_DIR / ".env"
-LOCAL_DB_PATH = ROOT_DIR / "data" / "ariom_db.json"
+if getattr(sys, "frozen", False):
+    ROOT_DIR = Path(getattr(sys, "_MEIPASS", Path(sys.executable).resolve().parent))
+    _exe_dir = Path(sys.executable).resolve().parent
+    DATA_ROOT = _exe_dir if (_exe_dir / ".env").is_file() or (_exe_dir / "data").is_dir() else (
+        _exe_dir.parent if (_exe_dir.parent / ".env").is_file() else _exe_dir
+    )
+else:
+    ROOT_DIR = Path(__file__).resolve().parent
+    DATA_ROOT = ROOT_DIR
+
+ENV_PATH = DATA_ROOT / ".env"
+LOCAL_DB_PATH = DATA_ROOT / "data" / "ariom_db.json"
 
 DEFAULT_GEMINI_MODEL = "gemini-4-helium"
 DEFAULT_OPENAI_MODEL = "gpt-6-luna"
@@ -206,7 +215,7 @@ def parse_vtt_first_seconds(vtt_text: str, max_sec: float = 5.8) -> str:
 ALLOWED_COOKIE_BROWSERS = {"chrome", "edge", "brave", "firefox", "opera", "chromium", "vivaldi"}
 
 
-LOCAL_COOKIES_PATH = ROOT_DIR / "data" / "tiktok_cookies.txt"
+LOCAL_COOKIES_PATH = DATA_ROOT / "data" / "tiktok_cookies.txt"
 
 
 def cookie_args_for(browser: str) -> list[str]:
@@ -875,9 +884,14 @@ def get_media_capabilities() -> dict[str, Any]:
         has_ytdlp_mod = False
     ffmpeg_exe = get_ffmpeg_exe()
     node_exe = shutil.which("node")
+    if getattr(sys, "frozen", False):
+        yt_dlp_cmd = [sys.executable, "--run-ytdlp"]
+    else:
+        yt_dlp_cmd = [ytdlp_bin] if ytdlp_bin else [sys.executable, "-m", "yt_dlp"]
+
     return {
-        "yt_dlp": bool(ytdlp_bin or has_ytdlp_mod),
-        "yt_dlp_cmd": [ytdlp_bin] if ytdlp_bin else [sys.executable, "-m", "yt_dlp"],
+        "yt_dlp": bool(ytdlp_bin or has_ytdlp_mod or getattr(sys, "frozen", False)),
+        "yt_dlp_cmd": yt_dlp_cmd,
         "ffmpeg": bool(ffmpeg_exe),
         "ffmpeg_exe": ffmpeg_exe,
         "node_exe": node_exe,
