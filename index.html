@@ -26,6 +26,7 @@
       <nav class="mode-switch" aria-label="Tool mode">
         <button class="mode-tab active" data-mode="hook" type="button">Hook Analyzer</button>
         <button class="mode-tab" data-mode="script" type="button">Script Maker &amp; Reviewer</button>
+        <button class="mode-tab" data-mode="video" type="button">Video Analyzer</button>
         <button class="mode-tab" data-mode="analytics" type="button">Analytics</button>
         <button class="mode-tab" data-mode="download" type="button">Downloader</button>
       </nav>
@@ -419,6 +420,113 @@
             <h3>Borrowed from your inspiration script</h3>
             <ul id="inspirationNotesList" class="signals-list"></ul>
           </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Video Analyzer View -->
+    <div id="videoView" class="hidden">
+      <section class="hero">
+        <div class="eyebrow-pill">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2" y="4" width="15" height="16" rx="2"></rect>
+            <path d="m17 10 5-3v10l-5-3z"></path>
+          </svg>
+          <span>Frame-by-frame AI video review</span>
+        </div>
+        <h1>Video <span>Analyzer</span></h1>
+        <p class="hero-lead">Paste a TikTok / YouTube link or drop a draft MP4/MOV before posting. Ariom extracts key frames + transcript and scores your visuals, pacing, readability, and retention.</p>
+      </section>
+
+      <section class="composer-tray" aria-label="Video analyzer input">
+        <div class="composer-box download-box">
+          <div class="dl-source-row">
+            <label class="q-label" for="vaUrlInput" style="margin-bottom:0">
+              <span class="q-step">VIDEO</span>
+              <span>Link or draft file</span>
+            </label>
+            <select id="vaPlatform" class="q-select q-select-sm" aria-label="Target platform">
+              <option value="tiktok">TikTok</option>
+              <option value="reels">Instagram Reels</option>
+              <option value="shorts">YouTube Shorts</option>
+            </select>
+          </div>
+
+          <input
+            id="vaUrlInput"
+            class="q-input dl-input"
+            type="url"
+            placeholder="https://www.tiktok.com/@username/video/... or YouTube URL"
+            autocomplete="off"
+          />
+
+          <label id="vaDropzone" class="va-dropzone" for="vaFileInput">
+            <input id="vaFileInput" type="file" accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm,.m4v" hidden />
+            <span id="vaFileLabel">Or click / drop a local video file (.mp4, .mov, .webm · up to 40 MB)</span>
+          </label>
+
+          <div id="vaError" class="api-notice hidden" role="alert"></div>
+
+          <div class="composer-bar dl-bar" style="justify-content:flex-end">
+            <button id="vaClearBtn" class="btn-ghost hidden" type="button">Clear file</button>
+            <button id="vaAnalyzeBtn" class="btn-primary" type="button">
+              <span>Analyze video</span>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M5 12h14"></path>
+                <path d="m12 5 7 7-7 7"></path>
+              </svg>
+            </button>
+          </div>
+          <div class="dl-status-note">Extracts 5 key frames across the video + transcript (when available) via local ffmpeg &amp; yt-dlp.</div>
+        </div>
+      </section>
+
+      <section id="vaResultCard" class="card script-result-card hidden" aria-label="Video analysis results">
+        <div class="score-hero">
+          <div class="ring-wrap">
+            <svg class="score-ring" viewBox="0 0 120 120" aria-hidden="true">
+              <circle class="ring-bg" cx="60" cy="60" r="50"></circle>
+              <circle id="vaRingProgress" class="ring-progress" cx="60" cy="60" r="50"></circle>
+            </svg>
+            <div class="ring-center">
+              <span id="vaTotalScore" class="score-num">0</span>
+              <span class="score-denom">/ 100</span>
+            </div>
+          </div>
+          <div class="verdict-block">
+            <div class="verdict-top">
+              <span id="vaGradeBadge" class="grade-badge">—</span>
+              <span id="vaVerdictLabel" class="verdict-label">Strong Edit</span>
+              <span id="vaSourceBadge" class="source-badge ai">AI</span>
+              <span id="vaMetaBadge" class="platform-tag">0s</span>
+            </div>
+            <p id="vaSummary" class="verdict-summary"></p>
+            <div class="verdict-actions">
+              <button id="vaSendHookBtn" class="btn-secondary" type="button">Test suggested hook →</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="vaHookBox" class="annotated-block hidden">
+          <div class="subhead">
+            <h3>Suggested stronger hook</h3>
+          </div>
+          <div id="vaSuggestedHook" class="annotated-text"></div>
+        </div>
+
+        <div class="metrics-block">
+          <h3>Video breakdown</h3>
+          <div id="vaMetricsGrid" class="metrics-grid"></div>
+        </div>
+
+        <div class="signals-block">
+          <h3>Frame-by-frame review</h3>
+          <div id="vaFramesGrid" class="va-frames-grid"></div>
+        </div>
+
+        <div class="signals-block">
+          <h3>Edits to make before posting</h3>
+          <ul id="vaFixesList" class="signals-list"></ul>
         </div>
       </section>
     </div>

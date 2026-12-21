@@ -1215,6 +1215,96 @@ mark.hl-num {
   border-color: var(--brand);
 }
 
+/* Video Analyzer */
+.va-dropzone {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 10px;
+  padding: 14px 16px;
+  border-radius: var(--radius-sm);
+  border: 1.5px dashed var(--line-strong);
+  background: var(--tray);
+  color: var(--ink-soft);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: center;
+  transition: all 0.15s ease;
+}
+
+.va-dropzone:hover,
+.va-dropzone.dragover {
+  border-color: var(--brand);
+  background: var(--brand-tint);
+  color: var(--brand);
+}
+
+.va-dropzone.has-file {
+  border-style: solid;
+  border-color: var(--good-border);
+  background: var(--good-soft);
+  color: var(--good);
+}
+
+.va-frames-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.va-frame-card {
+  background: var(--tray);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.va-frame-img {
+  width: 100%;
+  aspect-ratio: 9 / 12;
+  object-fit: cover;
+  background: var(--fog);
+  border-bottom: 1px solid var(--line);
+}
+
+.va-frame-body {
+  padding: 9px 10px;
+}
+
+.va-frame-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 5px;
+}
+
+.va-frame-time {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.va-frame-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.va-frame-dot.good { background: var(--good); }
+.va-frame-dot.warn { background: var(--warn); }
+.va-frame-dot.bad { background: var(--bad); }
+
+.va-frame-note {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ink-2);
+}
+
 /* TikTok Analytics View */
 .tt-connect-card {
   text-align: center;

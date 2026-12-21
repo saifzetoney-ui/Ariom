@@ -1075,9 +1075,36 @@
     return String(num);
   }
 
+  const videoView = document.getElementById('videoView');
+  const vaPlatform = document.getElementById('vaPlatform');
+  const vaUrlInput = document.getElementById('vaUrlInput');
+  const vaDropzone = document.getElementById('vaDropzone');
+  const vaFileInput = document.getElementById('vaFileInput');
+  const vaFileLabel = document.getElementById('vaFileLabel');
+  const vaClearBtn = document.getElementById('vaClearBtn');
+  const vaError = document.getElementById('vaError');
+  const vaAnalyzeBtn = document.getElementById('vaAnalyzeBtn');
+  const vaResultCard = document.getElementById('vaResultCard');
+  const vaRingProgress = document.getElementById('vaRingProgress');
+  const vaTotalScore = document.getElementById('vaTotalScore');
+  const vaGradeBadge = document.getElementById('vaGradeBadge');
+  const vaVerdictLabel = document.getElementById('vaVerdictLabel');
+  const vaSourceBadge = document.getElementById('vaSourceBadge');
+  const vaMetaBadge = document.getElementById('vaMetaBadge');
+  const vaSummary = document.getElementById('vaSummary');
+  const vaHookBox = document.getElementById('vaHookBox');
+  const vaSuggestedHook = document.getElementById('vaSuggestedHook');
+  const vaSendHookBtn = document.getElementById('vaSendHookBtn');
+  const vaMetricsGrid = document.getElementById('vaMetricsGrid');
+  const vaFramesGrid = document.getElementById('vaFramesGrid');
+  const vaFixesList = document.getElementById('vaFixesList');
+  let vaSelectedFile = null;
+  let vaLastSuggestedHook = '';
+
   function switchMode(mode) {
     hookView.classList.toggle('hidden', mode !== 'hook');
     scriptView.classList.toggle('hidden', mode !== 'script');
+    videoView?.classList.toggle('hidden', mode !== 'video');
     analyticsView?.classList.toggle('hidden', mode !== 'analytics');
     downloadView.classList.toggle('hidden', mode !== 'download');
     document.querySelectorAll('.mode-tab').forEach((tab) => {
@@ -1087,6 +1114,213 @@
     if (mode === 'analytics') loadTikTokAnalytics();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
+
+  function showVaError(msg) {
+    if (!vaError) return;
+    if (!msg) {
+      vaError.classList.add('hidden');
+      vaError.textContent = '';
+      return;
+    }
+    vaError.textContent = msg;
+    vaError.classList.remove('hidden');
+  }
+
+  function setVaFile(file) {
+    if (!file) {
+      vaSelectedFile = null;
+      if (vaFileInput) vaFileInput.value = '';
+      if (vaFileLabel) vaFileLabel.textContent = 'Or click / drop a local video file (.mp4, .mov, .webm · up to 40 MB)';
+      vaDropzone?.classList.remove('has-file');
+      vaClearBtn?.classList.add('hidden');
+      return;
+    }
+    if (file.size > 40 * 1024 * 1024) {
+      showVaError('Video file must be 40 MB or smaller.');
+      return;
+    }
+    showVaError('');
+    vaSelectedFile = file;
+    if (vaFileLabel) {
+      vaFileLabel.textContent = `Selected: ${file.name} (${(file.size / (1024 * 1024)).toFixed(1)} MB)`;
+    }
+    vaDropzone?.classList.add('has-file');
+    vaClearBtn?.classList.remove('hidden');
+  }
+
+  vaFileInput?.addEventListener('change', () => setVaFile(vaFileInput.files?.[0] || null));
+  vaClearBtn?.addEventListener('click', () => setVaFile(null));
+  if (vaDropzone) {
+    ['dragenter', 'dragover'].forEach((ev) => {
+      vaDropzone.addEventListener(ev, (e) => {
+        e.preventDefault();
+        vaDropzone.classList.add('dragover');
+      });
+    });
+    ['dragleave', 'drop'].forEach((ev) => {
+      vaDropzone.addEventListener(ev, (e) => {
+        e.preventDefault();
+        vaDropzone.classList.remove('dragover');
+      });
+    });
+    vaDropzone.addEventListener('drop', (e) => {
+      const file = e.dataTransfer?.files?.[0];
+      if (file) setVaFile(file);
+    });
+  }
+
+  function fileToBase64(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('Failed to read file'));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function renderVideoResult(data) {
+    vaResultCard?.classList.remove('hidden');
+    const total = Number(data.total || 0);
+    const color = colorForScore(total);
+    if (vaRingProgress) {
+      vaRingProgress.style.stroke = color;
+      vaRingProgress.style.strokeDashoffset = String(RING_CIRCUMFERENCE * (1 - total / 100));
+    }
+    if (vaTotalScore) vaTotalScore.textContent = String(total);
+    if (vaGradeBadge) {
+      vaGradeBadge.textContent = data.grade || '—';
+      vaGradeBadge.style.color = color;
+      vaGradeBadge.style.borderColor = color;
+    }
+    if (vaVerdictLabel) vaVerdictLabel.textContent = data.label || 'Video Review';
+    if (vaSourceBadge) vaSourceBadge.textContent = `AI · ${data.model || apiModel}`;
+    const meta = data.meta || {};
+    if (vaMetaBadge) {
+      const resLabel = meta.width && meta.height ? `${meta.width}×${meta.height} · ` : '';
+      vaMetaBadge.textContent = `${resLabel}${meta.duration || 0}s${data.has_transcript ? ' · transcript' : ''}`;
+    }
+    if (vaSummary) vaSummary.textContent = data.summary || '';
+
+    vaLastSuggestedHook = String(data.suggested_hook || '').trim();
+    if (vaLastSuggestedHook && vaHookBox && vaSuggestedHook) {
+      vaSuggestedHook.textContent = vaLastSuggestedHook;
+      vaHookBox.classList.remove('hidden');
+      vaSendHookBtn?.classList.remove('hidden');
+    } else {
+      vaHookBox?.classList.add('hidden');
+      vaSendHookBtn?.classList.add('hidden');
+    }
+
+    if (vaMetricsGrid) {
+      const metrics = Array.isArray(data.metrics) ? data.metrics : [];
+      vaMetricsGrid.innerHTML = metrics
+        .map((m) => {
+          const c = colorForScore(Number(m.score || 0));
+          return `
+            <div class="metric-item">
+              <div class="metric-top">
+                <span class="metric-name">${escapeHtml(m.key || '')}</span>
+                <span class="metric-score" style="color:${c}">${m.score ?? 0}</span>
+              </div>
+              <div class="metric-bar">
+                <div class="metric-fill" style="width:${m.score ?? 0}%;background:${c}"></div>
+              </div>
+              <div class="metric-note">${escapeHtml(m.note || '')}</div>
+            </div>
+          `;
+        })
+        .join('');
+    }
+
+    if (vaFramesGrid) {
+      const frames = Array.isArray(data.frames) ? data.frames : [];
+      const notes = Array.isArray(data.frame_notes) ? data.frame_notes : [];
+      vaFramesGrid.innerHTML = frames
+        .map((fr, idx) => {
+          const fn = notes[idx] || {};
+          const v = ['good', 'warn', 'bad'].includes(fn.verdict) ? fn.verdict : 'warn';
+          return `
+            <div class="va-frame-card">
+              <img class="va-frame-img" src="${fr.data_url}" alt="Frame at ${escapeHtml(fr.time || '')}" />
+              <div class="va-frame-body">
+                <div class="va-frame-top">
+                  <span class="va-frame-time">${escapeHtml(fr.time || '')}</span>
+                  <span class="va-frame-dot ${v}" aria-hidden="true"></span>
+                </div>
+                <div class="va-frame-note">${escapeHtml(fn.note || 'No note returned.')}</div>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+    }
+
+    if (vaFixesList) {
+      const fixes = Array.isArray(data.fixes) ? data.fixes : [];
+      vaFixesList.innerHTML = fixes
+        .map((f) => `<li class="signal-item warn"><span class="signal-dot" aria-hidden="true"></span><span>${escapeHtml(f)}</span></li>`)
+        .join('');
+    }
+
+    vaResultCard?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  vaAnalyzeBtn?.addEventListener('click', async () => {
+    const url = (vaUrlInput?.value || '').trim();
+    if (!url && !vaSelectedFile) {
+      showVaError('Paste a TikTok/YouTube link or choose a local video file first.');
+      vaUrlInput?.focus();
+      return;
+    }
+    showVaError('');
+    vaAnalyzeBtn.disabled = true;
+    const label = vaAnalyzeBtn.querySelector('span');
+    if (label) label.textContent = 'Analyzing frames...';
+    vaResultCard?.classList.add('loading');
+    try {
+      const body = {
+        platform: vaPlatform?.value || 'tiktok',
+        model: apiModel,
+        browser_cookies: getCookieBrowser(),
+        profile: creatorProfile,
+        analytics: tiktokAnalytics,
+      };
+      if (vaSelectedFile) {
+        body.filename = vaSelectedFile.name;
+        body.video_base64 = await fileToBase64(vaSelectedFile);
+      } else {
+        body.url = url;
+      }
+      const resp = await fetch(mediaApiUrl('/api/video/analyze'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        showVaError(data.error || 'Video analysis failed.');
+        return;
+      }
+      renderVideoResult(data);
+      showToast('Video analyzed!');
+    } catch {
+      showVaError('Video Analyzer runs on your local server (Ariom.exe or http://localhost:8080).');
+    } finally {
+      vaAnalyzeBtn.disabled = false;
+      if (label) label.textContent = 'Analyze video';
+      vaResultCard?.classList.remove('loading');
+    }
+  });
+
+  vaSendHookBtn?.addEventListener('click', () => {
+    if (!vaLastSuggestedHook) return;
+    currentPlatform = vaPlatform?.value in PLATFORMS ? vaPlatform.value : 'tiktok';
+    syncPlatformButtons();
+    hookInput.value = vaLastSuggestedHook;
+    updateEditorStats();
+    switchMode('hook');
+    runAnalysis();
+  });
 
   function showDlError(msg) {
     if (!msg) {

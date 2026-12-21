@@ -183,6 +183,266 @@ def supabase_request(path: str, method: str = "GET", payload: Any = None, extra_
         return json.loads(raw) if raw else None
 
 
+def probe_video_meta(video_path: Path, ffmpeg_exe: str) -> dict[str, Any]:
+    """Read duration (seconds) and resolution (width x height) from ffmpeg stderr."""
+    proc = subprocess.run([ffmpeg_exe, "-i", str(video_path)], capture_output=True, text=True, timeout=20)
+    info = (proc.stderr or "") + (proc.stdout or "")
+    duration = 0.0
+    dm = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", info)
+    if dm:
+        duration = int(dm.group(1)) * 3600 + int(dm.group(2)) * 60 + float(dm.group(3))
+    width, height = 0, 0
+    rm = re.search(r"Video:.*?(\d{2,5})x(\d{2,5})", info)
+    if rm:
+        width, height = int(rm.group(1)), int(rm.group(2))
+    return {"duration": round(duration, 1), "width": width, "height": height}
+
+
+def analyze_video_file(
+    video_path: Path,
+    ffmpeg_exe: str,
+    cfg: dict[str, Any],
+    transcript: str = "",
+    platform: str = "tiktok",
+    profile: Any = None,
+    analytics: Any = None,
+    source_label: str = "uploaded video",
+) -> dict[str, Any]:
+    meta = probe_video_meta(video_path, ffmpeg_exe)
+    duration = meta["duration"] or 15.0
+    size_mb = round(video_path.stat().st_size / (1024 * 1024), 2)
+
+    # Extract 5 evenly spaced key frames (0.5s, 25%, 50%, 75%, near end)
+    raw_points = [
+        min(0.6, max(0.0, duration * 0.04)),
+        duration * 0.25,
+        duration * 0.50,
+        duration * 0.75,
+        max(0.0, duration - 1.0),
+    ]
+    # Deduplicate close timestamps
+    points: list[float] = []
+    for t in raw_points:
+        t_round = round(max(0.0, min(t, max(0.0, duration - 0.1))), 1)
+        if not points or abs(t_round - points[-1]) >= 0.4:
+            points.append(t_round)
+
+    frames: list[dict[str, str]] = []
+    tmp_dir = video_path.parent
+    for idx, ts in enumerate(points):
+        fp = tmp_dir / f"va_frame_{idx}.jpg"
+        subprocess.run(
+            [
+                ffmpeg_exe,
+                "-y",
+                "-ss",
+                str(ts),
+                "-i",
+                str(video_path),
+                "-frames:v",
+                "1",
+                "-vf",
+                "scale='min(640,iw)':-2",
+                "-q:v",
+                "5",
+                str(fp),
+            ],
+            capture_output=True,
+            timeout=25,
+        )
+        if fp.is_file():
+            b64 = base64.b64encode(fp.read_bytes()).decode("ascii")
+            frames.append({"time": f"{ts:.1f}s", "data_url": f"data:image/jpeg;base64,{b64}", "b64": b64})
+
+    if not frames:
+        raise RuntimeError("Could not extract any frames from this video.")
+
+    platform_desc = PLATFORM_LABELS.get(platform, PLATFORM_LABELS["tiktok"])
+    profile_ctx = format_profile_context(profile)
+    if isinstance(analytics, dict) and analytics.get("connected") and isinstance(analytics.get("connection"), dict):
+        c = analytics["connection"]
+        s = analytics.get("summary") or {}
+        profile_ctx += (
+            f"\nREAL TIKTOK STATS: @{str(c.get('username', '')).lstrip('@')}, "
+            f"{int(c.get('follower_count', 0)):,} followers, avg {int(s.get('avg_views', 0)):,} views, "
+            f"{s.get('avg_engagement_rate', 0)}% avg engagement.\n"
+        )
+
+    transcript_block = (
+        f'\nSPOKEN TRANSCRIPT (extracted):\n"""{transcript[:2000]}"""\n'
+        if transcript.strip()
+        else "\nSPOKEN TRANSCRIPT: Not available (analyze visuals, pacing, framing, and on-screen text).\n"
+    )
+    frame_times = ", ".join(f"Frame {i + 1} ({fr['time']})" for i, fr in enumerate(frames))
+
+    prompt_text = (
+        "You are an expert short-form video editor, director, and retention strategist.\n"
+        f"Analyze this {duration:.1f}s video ({meta['width']}x{meta['height']}, {size_mb} MB, source: {source_label}) "
+        f"for {platform_desc}.\n"
+        f"You are given {len(frames)} sequential frames in order: {frame_times}.\n"
+        f"{profile_ctx}{transcript_block}\n"
+        "Return ONLY valid JSON with this exact shape:\n"
+        "{\n"
+        '  "total": 0-100 integer,\n'
+        '  "grade": "S"|"A"|"B"|"C"|"D",\n'
+        '  "label": "Short 2-3 word verdict",\n'
+        '  "summary": "Sharp 2-sentence overall critique of visuals, hook, pacing, and viewer retention",\n'
+        '  "suggested_hook": "A stronger opening hook line tailored to this exact video",\n'
+        '  "metrics": [\n'
+        '    {"key": "Hook Visuals (0–3s)", "score": 0-100, "note": "4-7 word note"},\n'
+        '    {"key": "Pacing & Cuts", "score": 0-100, "note": "4-7 word note"},\n'
+        '    {"key": "Text & Readability", "score": 0-100, "note": "4-7 word note"},\n'
+        '    {"key": "Retention Potential", "score": 0-100, "note": "4-7 word note"},\n'
+        '    {"key": "Payoff & CTA", "score": 0-100, "note": "4-7 word note"}\n'
+        "  ],\n"
+        '  "frame_notes": [\n'
+        '    {"frame": 1, "time": "0.6s", "verdict": "good"|"warn"|"bad", "note": "Sharp 1-sentence critique of this frame"}\n'
+        "  ],\n"
+        '  "fixes": ["3-5 concrete edits to make BEFORE posting (cuts, captions, zoom, framing, hook)"]\n'
+        "}\n"
+        f"Include EXACTLY {len(frames)} items in `frame_notes`, one per frame in order."
+    )
+
+    if cfg["provider"] == "gemini":
+        if not cfg["api_key"]:
+            raise RuntimeError("MISSING_KEY")
+        parts: list[dict[str, Any]] = [{"text": prompt_text}]
+        for fr in frames:
+            parts.append({"inlineData": {"mimeType": "image/jpeg", "data": fr["b64"]}})
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{cfg['model']}:generateContent"
+        req = urllib.request.Request(
+            url,
+            data=json.dumps({
+                "contents": [{"parts": parts}],
+                "generationConfig": {"temperature": 0.35, "responseMimeType": "application/json"},
+            }).encode("utf-8"),
+            headers={"Content-Type": "application/json", "x-goog-api-key": cfg["api_key"]},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=65) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+        out_text = (((body.get("candidates") or [{}])[0].get("content") or {}).get("parts") or [{}])[0].get("text", "")
+        result = extract_json(out_text)
+    else:
+        if not cfg["api_key"]:
+            raise RuntimeError("MISSING_KEY")
+        content_parts: list[dict[str, Any]] = [{"type": "text", "text": prompt_text}]
+        for fr in frames:
+            content_parts.append({"type": "image_url", "image_url": {"url": fr["data_url"]}})
+        req = urllib.request.Request(
+            f"{cfg['base_url']}/chat/completions",
+            data=json.dumps({
+                "model": cfg["model"],
+                "temperature": 0.35,
+                "response_format": {"type": "json_object"},
+                "messages": [
+                    {"role": "system", "content": "You are an expert short-form video retention editor. Respond strictly with valid JSON."},
+                    {"role": "user", "content": content_parts},
+                ],
+            }).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {cfg['api_key']}",
+                "User-Agent": "Ariom/1.0",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=65) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+        out_text = ((body.get("choices") or [{}])[0].get("message") or {}).get("content", "")
+        result = extract_json(out_text)
+
+    total = max(0, min(100, int(round(float(result.get("total", 0))))))
+    result["total"] = total
+    result["grade"] = score_to_grade(total)
+    result["model"] = cfg["model"]
+    result["provider"] = cfg["provider"]
+    result["platform"] = platform
+    result["meta"] = {**meta, "size_mb": size_mb}
+    result["has_transcript"] = bool(transcript.strip())
+    result["frames"] = [{"time": fr["time"], "data_url": fr["data_url"]} for fr in frames]
+    return result
+
+
+def analyze_video_request(payload: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
+    caps = get_media_capabilities()
+    ffmpeg_exe = caps.get("ffmpeg_exe")
+    if not ffmpeg_exe:
+        raise RuntimeError("ffmpeg is required on the local server for Video Analyzer.")
+
+    platform = str(payload.get("platform", "tiktok")).strip().lower()
+    if platform not in PLATFORM_LABELS:
+        platform = "tiktok"
+    video_url = str(payload.get("url", "")).strip()
+    video_b64 = str(payload.get("video_base64", "")).strip()
+    filename = str(payload.get("filename", "upload.mp4")).strip()
+    browser_cookies = str(payload.get("browser_cookies", "")).strip()
+    profile = payload.get("profile") if isinstance(payload.get("profile"), dict) else None
+    analytics = payload.get("analytics") if isinstance(payload.get("analytics"), dict) else None
+
+    with tempfile.TemporaryDirectory(prefix="ariom_va_") as tmpdir:
+        tmp = Path(tmpdir)
+        transcript = ""
+
+        if video_b64:
+            if "," in video_b64 and video_b64.startswith("data:"):
+                video_b64 = video_b64.split(",", 1)[1]
+            ext = Path(filename).suffix.lower() or ".mp4"
+            if ext not in (".mp4", ".mov", ".webm", ".mkv", ".m4v"):
+                ext = ".mp4"
+            vpath = tmp / f"input{ext}"
+            vpath.write_bytes(base64.b64decode(video_b64))
+            return analyze_video_file(
+                vpath, ffmpeg_exe, cfg, transcript="", platform=platform,
+                profile=profile, analytics=analytics, source_label=filename or "uploaded video",
+            )
+
+        if not video_url or not is_valid_media_url(video_url):
+            raise RuntimeError("Paste a valid TikTok/YouTube link or upload a video file.")
+        if not caps["yt_dlp"]:
+            raise RuntimeError("yt-dlp is not installed on the local server.")
+
+        # Try pulling subtitles for transcript first
+        sub_tmpl = os.path.join(tmpdir, "sub")
+        sub_cmd = [
+            *caps["yt_dlp_cmd"], "--no-warnings", "--no-playlist", "--skip-download",
+            "--write-subs", "--write-auto-subs", "--sub-langs", "en.*,en,eng.*",
+            "--sub-format", "vtt", "-o", sub_tmpl,
+        ]
+        if caps.get("node_exe"):
+            sub_cmd.extend(["--js-runtimes", "node"])
+        sub_cmd.extend(cookie_args_for(browser_cookies))
+        sub_cmd.append(video_url)
+        subprocess.run(sub_cmd, capture_output=True, text=True, timeout=30)
+        vtt_files = list(tmp.glob("*.vtt"))
+        if vtt_files:
+            transcript = parse_vtt_first_seconds(vtt_files[0].read_text(encoding="utf-8", errors="replace"), max_sec=180.0)
+
+        # Download compact video stream for fast frame extraction
+        vid_tmpl = os.path.join(tmpdir, "clip.%(ext)s")
+        vid_cmd = [
+            *caps["yt_dlp_cmd"], "--no-warnings", "--no-playlist",
+            "-f", "worst[height>=360][ext=mp4]/worst[ext=mp4]/best[height<=720][ext=mp4]/best",
+            "-o", vid_tmpl,
+        ]
+        if caps.get("node_exe"):
+            vid_cmd.extend(["--js-runtimes", "node"])
+        vid_cmd.extend(cookie_args_for(browser_cookies))
+        vid_cmd.append(video_url)
+        proc = subprocess.run(vid_cmd, capture_output=True, text=True, timeout=90)
+        if proc.returncode != 0:
+            raise RuntimeError(clean_ytdlp_error(proc.stderr or proc.stdout or "Failed to download video for analysis."))
+
+        files = [f for f in tmp.iterdir() if f.is_file() and f.name.startswith("clip.") and f.suffix.lower() not in (".part", ".ytdl")]
+        if not files:
+            raise RuntimeError("Could not download video file for analysis.")
+
+        return analyze_video_file(
+            files[0], ffmpeg_exe, cfg, transcript=transcript, platform=platform,
+            profile=profile, analytics=analytics, source_label=video_url,
+        )
+
+
 def parse_vtt_first_seconds(vtt_text: str, max_sec: float = 5.8) -> str:
     """Extract spoken words occurring inside the first `max_sec` seconds from a WebVTT file."""
     lines = vtt_text.splitlines()
@@ -1385,7 +1645,7 @@ class AriomHandler(SimpleHTTPRequestHandler):
 
     def do_POST(self) -> None:
         route = self.path.split("?", 1)[0]
-        if route not in ("/api/rate", "/api/script/questions", "/api/script/generate", "/api/script/review", "/api/media/info", "/api/media/download", "/api/profile", "/api/history", "/api/tiktok/public", "/api/tiktok/extract-hook"):
+        if route not in ("/api/rate", "/api/script/questions", "/api/script/generate", "/api/script/review", "/api/media/info", "/api/media/download", "/api/profile", "/api/history", "/api/tiktok/public", "/api/tiktok/extract-hook", "/api/video/analyze"):
             self._send_json(404, {"error": "Not found"})
             return
 
@@ -1402,6 +1662,18 @@ class AriomHandler(SimpleHTTPRequestHandler):
         allowed_models = GEMINI_MODELS if cfg["provider"] == "gemini" else OPENAI_MODELS
         if requested_model and (requested_model in allowed_models or re.fullmatch(r"[a-zA-Z0-9._-]{2,64}", requested_model)):
             cfg = {**cfg, "model": requested_model}
+
+        if route == "/api/video/analyze":
+            try:
+                res = analyze_video_request(payload, cfg)
+                self._send_json(200, res)
+            except RuntimeError as exc:
+                code = "MISSING_KEY" if str(exc) == "MISSING_KEY" else "VIDEO_ERROR"
+                status = 503 if code == "MISSING_KEY" else 400
+                self._send_json(status, {"error": str(exc), "code": code})
+            except Exception as exc:
+                self._send_json(502, {"error": f"Video analysis failed: {exc}", "code": "VIDEO_ERROR"})
+            return
 
         if route == "/api/tiktok/extract-hook":
             video_url = str(payload.get("url", "")).strip()
