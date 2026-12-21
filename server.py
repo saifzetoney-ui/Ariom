@@ -206,10 +206,15 @@ def parse_vtt_first_seconds(vtt_text: str, max_sec: float = 5.8) -> str:
 ALLOWED_COOKIE_BROWSERS = {"chrome", "edge", "brave", "firefox", "opera", "chromium", "vivaldi"}
 
 
+LOCAL_COOKIES_PATH = ROOT_DIR / "data" / "tiktok_cookies.txt"
+
+
 def cookie_args_for(browser: str) -> list[str]:
     b = str(browser or "").strip().lower()
     if b in ALLOWED_COOKIE_BROWSERS:
         return ["--cookies-from-browser", b]
+    if LOCAL_COOKIES_PATH.is_file():
+        return ["--cookies", str(LOCAL_COOKIES_PATH)]
     return []
 
 
