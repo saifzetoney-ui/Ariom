@@ -210,11 +210,11 @@ LOCAL_COOKIES_PATH = ROOT_DIR / "data" / "tiktok_cookies.txt"
 
 
 def cookie_args_for(browser: str) -> list[str]:
+    if LOCAL_COOKIES_PATH.is_file():
+        return ["--cookies", str(LOCAL_COOKIES_PATH)]
     b = str(browser or "").strip().lower()
     if b in ALLOWED_COOKIE_BROWSERS:
         return ["--cookies-from-browser", b]
-    if LOCAL_COOKIES_PATH.is_file():
-        return ["--cookies", str(LOCAL_COOKIES_PATH)]
     return []
 
 
