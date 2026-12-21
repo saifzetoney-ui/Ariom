@@ -1891,6 +1891,34 @@ mark.hl-num {
   color: var(--ink-soft);
 }
 
+.bridge-wrap {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--line);
+}
+
+.bridge-label {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+  margin-bottom: 6px;
+}
+
+.bridge-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.bridge-row .q-input {
+  flex: 1;
+  min-width: 220px;
+  padding: 8px 11px;
+  font-size: 12.5px;
+}
+
 .dl-status-note.local-only {
   padding: 8px 11px;
   border-radius: var(--radius-sm);

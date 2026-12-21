@@ -1177,9 +1177,31 @@ def call_gemini(hook: str, platform_key: str, cfg: dict[str, Any], profile: Any 
 
 
 class AriomHandler(SimpleHTTPRequestHandler):
+    def _send_cors_headers(self) -> None:
+        origin = self.headers.get("Origin", "")
+        allowed = (
+            origin.endswith(".ariom.xyz")
+            or origin == "https://ariom.xyz"
+            or origin.endswith(".vercel.app")
+            or origin.startswith("http://localhost:")
+            or origin.startswith("http://127.0.0.1:")
+        )
+        if origin and allowed:
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+            self.send_header("Access-Control-Expose-Headers", "X-Filename, Content-Disposition")
+
+    def do_OPTIONS(self) -> None:
+        self.send_response(204)
+        self._send_cors_headers()
+        self.end_headers()
+
     def _send_json(self, status: int, data: dict[str, Any]) -> None:
         raw = json.dumps(data).encode("utf-8")
         self.send_response(status)
+        self._send_cors_headers()
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")
@@ -1461,6 +1483,7 @@ class AriomHandler(SimpleHTTPRequestHandler):
             try:
                 raw, fname, mime = download_media(url, fmt, max_height=max_height)
                 self.send_response(200)
+                self._send_cors_headers()
                 self.send_header("Content-Type", mime)
                 self.send_header("Content-Length", str(len(raw)))
                 self.send_header("Content-Disposition", f'attachment; filename="{fname}"')

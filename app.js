@@ -57,6 +57,22 @@
   const MODEL_STORAGE_KEY = 'ariom_model_v1';
   const PROFILE_STORAGE_KEY = 'ariom_profile_v1';
   const ONBOARD_SKIP_KEY = 'ariom_onboard_skipped_v1';
+  const MEDIA_BRIDGE_KEY = 'ariom_media_bridge_url_v1';
+  const IS_LOCAL_HOST = ['localhost', '127.0.0.1'].includes(window.location.hostname);
+
+  function getMediaBaseUrl() {
+    if (IS_LOCAL_HOST) return '';
+    try {
+      return String(localStorage.getItem(MEDIA_BRIDGE_KEY) || '').trim().replace(/\/+$/, '');
+    } catch {
+      return '';
+    }
+  }
+
+  function mediaApiUrl(path) {
+    const base = getMediaBaseUrl();
+    return base ? `${base}${path}` : path;
+  }
   const RING_CIRCUMFERENCE = 2 * Math.PI * 50;
 
   let currentPlatform = 'tiktok';
@@ -969,7 +985,7 @@
       dlInfoBtn.textContent = 'Loading...';
     }
     try {
-      const resp = await fetch('/api/media/info', {
+      const resp = await fetch(mediaApiUrl('/api/media/info'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url }),
@@ -1086,9 +1102,30 @@
     showDlError('');
   }
 
+  const bridgeConfigWrap = document.getElementById('bridgeConfigWrap');
+  const bridgeUrlInput = document.getElementById('bridgeUrlInput');
+  const bridgeSaveBtn = document.getElementById('bridgeSaveBtn');
+
+  if (bridgeConfigWrap && !IS_LOCAL_HOST) {
+    bridgeConfigWrap.classList.remove('hidden');
+    if (bridgeUrlInput) bridgeUrlInput.value = getMediaBaseUrl();
+  }
+
+  bridgeSaveBtn?.addEventListener('click', () => {
+    const raw = String(bridgeUrlInput?.value || '').trim().replace(/\/+$/, '');
+    try {
+      if (raw) localStorage.setItem(MEDIA_BRIDGE_KEY, raw);
+      else localStorage.removeItem(MEDIA_BRIDGE_KEY);
+    } catch {
+      // ignore
+    }
+    showToast(raw ? 'Media server URL saved' : 'Cleared media server URL');
+    checkMediaStatus();
+  });
+
   async function checkMediaStatus() {
     try {
-      const resp = await fetch('/api/media/status', { cache: 'no-store' });
+      const resp = await fetch(mediaApiUrl('/api/media/status'), { cache: 'no-store' });
       if (!resp.ok) throw new Error('status failed');
       const data = await resp.json();
       if (data.available === false || data.mode === 'local-only') {
@@ -1163,7 +1200,7 @@
       try {
         const selectedQ = dlQualities[Math.max(0, Math.min(dlQualities.length - 1, Number(dlQualitySlider?.value || 0)))];
         const maxHeight = dlFormat === 'mp4' && selectedQ ? Number(selectedQ.height || 0) : 0;
-        const resp = await fetch('/api/media/download', {
+        const resp = await fetch(mediaApiUrl('/api/media/download'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ url, format: dlFormat, max_height: maxHeight }),
@@ -1913,7 +1950,7 @@
             let hookSource = 'caption';
             try {
               if (v.share_url) {
-                const resp = await fetch('/api/tiktok/extract-hook', {
+                const resp = await fetch(mediaApiUrl('/api/tiktok/extract-hook'), {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify({ url: v.share_url, caption: v.title || '' }),
@@ -1991,7 +2028,7 @@
       ttSyncBtn.textContent = 'Syncing...';
     }
     try {
-      const resp = await fetch('/api/tiktok/public', {
+      const resp = await fetch(mediaApiUrl('/api/tiktok/public'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ handle }),
