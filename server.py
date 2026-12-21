@@ -173,6 +173,124 @@ def supabase_request(path: str, method: str = "GET", payload: Any = None, extra_
         return json.loads(raw) if raw else None
 
 
+def sync_public_tiktok_handle(handle: str, max_count: int = 15) -> dict[str, Any]:
+    caps = get_media_capabilities()
+    if not caps["yt_dlp"]:
+        raise RuntimeError("yt-dlp is not installed on the local server.")
+    clean = re.sub(r"^https?://(www\.)?tiktok\.com/@?", "", handle.strip(), flags=re.I)
+    clean = re.split(r"[/?#]", clean)[0].lstrip("@")
+    if not clean:
+        raise RuntimeError("Enter a valid TikTok @handle.")
+    profile_url = f"https://www.tiktok.com/@{clean}"
+    cmd = [
+        *caps["yt_dlp_cmd"],
+        "--no-warnings",
+        "--dump-single-json",
+        "--playlist-end",
+        str(min(25, max(1, max_count))),
+        profile_url,
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    if proc.returncode != 0:
+        raise RuntimeError(clean_ytdlp_error(proc.stderr or proc.stdout or "Could not fetch public TikTok profile."))
+
+    data = json.loads(proc.stdout)
+    entries = data.get("entries") or []
+    videos = []
+    total_likes = 0
+    for e in entries:
+        if not isinstance(e, dict):
+            continue
+        vid_id = str(e.get("id") or "")
+        if not vid_id:
+            continue
+        likes = int(e.get("like_count") or 0)
+        total_likes += likes
+        videos.append({
+            "id": vid_id,
+            "connection_id": "default",
+            "title": str(e.get("title") or e.get("description") or "")[:500],
+            "duration": int(e.get("duration") or 0),
+            "cover_image_url": str(e.get("thumbnail") or ""),
+            "share_url": str(e.get("webpage_url") or e.get("url") or f"{profile_url}/video/{vid_id}"),
+            "view_count": int(e.get("view_count") or 0),
+            "like_count": likes,
+            "comment_count": int(e.get("comment_count") or 0),
+            "share_count": int(e.get("repost_count") or e.get("share_count") or 0),
+            "create_time": int(e.get("timestamp") or 0),
+        })
+
+    uploader = str(data.get("uploader") or data.get("channel") or clean)
+    conn = {
+        "id": "default",
+        "open_id": f"public:{clean}",
+        "display_name": uploader,
+        "username": clean,
+        "avatar_url": "",
+        "bio_description": "Synced from public TikTok profile (no OAuth required)",
+        "follower_count": int(data.get("follower_count") or 0),
+        "following_count": 0,
+        "likes_count": total_likes,
+        "video_count": len(videos),
+        "access_token": "",
+        "refresh_token": "",
+    }
+
+    sb = get_supabase_config()
+    if sb["configured"]:
+        try:
+            supabase_request(
+                "/rest/v1/tiktok_connections?on_conflict=id",
+                method="POST",
+                payload=conn,
+                extra_headers={"Prefer": "resolution=merge-duplicates"},
+            )
+            if videos:
+                supabase_request(
+                    "/rest/v1/tiktok_videos?on_conflict=id",
+                    method="POST",
+                    payload=videos,
+                    extra_headers={"Prefer": "resolution=merge-duplicates"},
+                )
+        except Exception:
+            pass
+    else:
+        db = read_local_db()
+        db["tiktok_connection"] = {k: v for k, v in conn.items() if k not in ("access_token", "refresh_token")}
+        db["tiktok_videos"] = videos
+        write_local_db(db)
+
+    safe_conn = {k: v for k, v in conn.items() if k not in ("access_token", "refresh_token")}
+    return {
+        "oauth_configured": False,
+        "supabase_configured": sb["configured"],
+        "connected": True,
+        "connection": safe_conn,
+        "videos": videos,
+        "summary": summarize_tiktok_videos(videos),
+    }
+
+
+def summarize_tiktok_videos(videos: list[dict[str, Any]]) -> dict[str, Any]:
+    if not videos:
+        return {"avg_views": 0, "avg_engagement_rate": 0, "top_videos": [], "low_videos": []}
+    enriched = []
+    for v in videos:
+        views = int(v.get("view_count") or 0)
+        eng = int(v.get("like_count") or 0) + int(v.get("comment_count") or 0) + int(v.get("share_count") or 0)
+        rate = round((eng / views) * 100, 2) if views > 0 else 0
+        enriched.append({**v, "view_count": views, "eng_rate": rate})
+    avg_views = round(sum(v["view_count"] for v in enriched) / len(enriched))
+    avg_eng = round(sum(v["eng_rate"] for v in enriched) / len(enriched), 2)
+    by_views = sorted(enriched, key=lambda x: x["view_count"], reverse=True)
+    return {
+        "avg_views": avg_views,
+        "avg_engagement_rate": avg_eng,
+        "top_videos": [{"title": v["title"], "view_count": v["view_count"], "eng_rate": v["eng_rate"]} for v in by_views[:3]],
+        "low_videos": [{"title": v["title"], "view_count": v["view_count"], "eng_rate": v["eng_rate"]} for v in reversed(by_views[-3:])],
+    }
+
+
 def read_local_db() -> dict[str, Any]:
     try:
         if LOCAL_DB_PATH.is_file():
@@ -884,6 +1002,42 @@ class AriomHandler(SimpleHTTPRequestHandler):
                 },
             )
             return
+        if route == "/api/tiktok/analytics":
+            sb = get_supabase_config()
+            if sb["configured"]:
+                try:
+                    rows = supabase_request(
+                        "/rest/v1/tiktok_connections?id=eq.default&select=id,open_id,display_name,username,avatar_url,bio_description,follower_count,following_count,likes_count,video_count,synced_at&limit=1"
+                    )
+                    conn = rows[0] if isinstance(rows, list) and rows else None
+                    if conn:
+                        vids = supabase_request(
+                            "/rest/v1/tiktok_videos?connection_id=eq.default&select=*&order=create_time.desc&limit=20"
+                        )
+                        vlist = vids if isinstance(vids, list) else []
+                        self._send_json(200, {
+                            "oauth_configured": False,
+                            "supabase_configured": True,
+                            "connected": True,
+                            "connection": conn,
+                            "videos": vlist,
+                            "summary": summarize_tiktok_videos(vlist),
+                        })
+                        return
+                except Exception:
+                    pass
+            db = read_local_db()
+            conn = db.get("tiktok_connection")
+            vids = db.get("tiktok_videos") or []
+            self._send_json(200, {
+                "oauth_configured": False,
+                "supabase_configured": sb["configured"],
+                "connected": bool(conn),
+                "connection": conn,
+                "videos": vids,
+                "summary": summarize_tiktok_videos(vids),
+            })
+            return
         if route == "/api/media/status":
             caps = get_media_capabilities()
             self._send_json(
@@ -934,6 +1088,19 @@ class AriomHandler(SimpleHTTPRequestHandler):
 
     def do_DELETE(self) -> None:
         route = self.path.split("?", 1)[0]
+        if route == "/api/tiktok/analytics":
+            sb = get_supabase_config()
+            if sb["configured"]:
+                try:
+                    supabase_request("/rest/v1/tiktok_connections?id=eq.default", method="DELETE")
+                except Exception:
+                    pass
+            db = read_local_db()
+            db.pop("tiktok_connection", None)
+            db.pop("tiktok_videos", None)
+            write_local_db(db)
+            self._send_json(200, {"ok": True, "connected": False})
+            return
         if route != "/api/history":
             self._send_json(404, {"error": "Not found"})
             return
@@ -961,7 +1128,7 @@ class AriomHandler(SimpleHTTPRequestHandler):
 
     def do_POST(self) -> None:
         route = self.path.split("?", 1)[0]
-        if route not in ("/api/rate", "/api/script/questions", "/api/script/generate", "/api/script/review", "/api/media/info", "/api/media/download", "/api/profile", "/api/history"):
+        if route not in ("/api/rate", "/api/script/questions", "/api/script/generate", "/api/script/review", "/api/media/info", "/api/media/download", "/api/profile", "/api/history", "/api/tiktok/public"):
             self._send_json(404, {"error": "Not found"})
             return
 
@@ -978,6 +1145,18 @@ class AriomHandler(SimpleHTTPRequestHandler):
         allowed_models = GEMINI_MODELS if cfg["provider"] == "gemini" else OPENAI_MODELS
         if requested_model and (requested_model in allowed_models or re.fullmatch(r"[a-zA-Z0-9._-]{2,64}", requested_model)):
             cfg = {**cfg, "model": requested_model}
+
+        if route == "/api/tiktok/public":
+            handle = str(payload.get("handle", "")).strip()
+            if not handle:
+                self._send_json(400, {"error": "Enter your TikTok @handle."})
+                return
+            try:
+                res = sync_public_tiktok_handle(handle, max_count=15)
+                self._send_json(200, res)
+            except Exception as exc:
+                self._send_json(502, {"error": str(exc)})
+            return
 
         if route == "/api/profile":
             profile = clean_profile(payload)

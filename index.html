@@ -448,18 +448,13 @@
             <line x1="22" y1="11" x2="16" y2="11"></line>
           </svg>
         </div>
-        <h3>Connect your TikTok account</h3>
-        <p id="ttConnectDesc">Authorize read-only access to your profile stats and recent videos (`user.info.basic`, `user.info.stats`, `video.list`). Tokens are stored securely in Supabase.</p>
-        <div style="margin-top:18px;display:flex;justify-content:center;gap:10px;flex-wrap:wrap">
-          <a id="ttConnectBtn" class="btn-primary tt-connect-btn" href="/api/tiktok/login">
-            <span>Connect with TikTok</span>
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M5 12h14"></path>
-              <path d="m12 5 7 7-7 7"></path>
-            </svg>
-          </a>
+        <h3>Sync your public TikTok stats</h3>
+        <p id="ttConnectDesc">No OAuth or login needed—just enter your public <strong>@handle</strong> (runs locally via <code>yt-dlp</code>) to pull recent videos, views, likes, and engagement straight into Ariom &amp; Supabase.</p>
+        <div class="tt-handle-row" style="margin-top:18px;display:flex;justify-content:center;gap:8px;flex-wrap:wrap;max-width:460px;margin-inline:auto">
+          <input id="ttPublicHandle" class="q-input" type="text" placeholder="@yourhandle" style="flex:1;min-width:190px" />
+          <button id="ttPublicSyncBtn" class="btn-primary" type="button">Sync stats →</button>
         </div>
-        <div id="ttOauthNote" class="ob-db-note" style="margin-top:14px">Checking TikTok OAuth configuration...</div>
+        <div id="ttOauthNote" class="ob-db-note" style="margin-top:12px">No TikTok developer app or OAuth required.</div>
       </section>
 
       <div id="ttConnectedWrap" class="hidden">
@@ -629,14 +624,9 @@
       <form id="obForm" class="ob-form" novalidate>
         <!-- Step 1: TikTok Account -->
         <div class="ob-step" data-step="1">
-          <p class="ob-lead">Connect your TikTok handle so Ariom tailors every hook score, critique, and script to your actual account.</p>
+          <p class="ob-lead">Add your TikTok handle so Ariom tailors every hook score, critique, and script to your actual account.</p>
 
-          <a class="btn-secondary ob-oauth-btn" href="/api/tiktok/login">
-            <span>Connect official TikTok (OAuth analytics)</span>
-            <span aria-hidden="true">→</span>
-          </a>
-
-          <div class="q-block" style="margin-top:14px">
+          <div class="q-block">
             <label class="q-label" for="obHandle">TikTok handle or profile link <span class="q-req">Required</span></label>
             <input id="obHandle" class="q-input" type="text" placeholder="@yourhandle or https://tiktok.com/@yourhandle" />
           </div>

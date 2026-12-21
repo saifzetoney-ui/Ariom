@@ -1816,13 +1816,9 @@
   function renderTikTokAnalytics(data) {
     tiktokAnalytics = data && data.connected ? data : null;
     if (ttOauthNote) {
-      if (!data?.supabase_configured) {
-        ttOauthNote.textContent = 'Supabase not configured yet — add SUPABASE_URL & SUPABASE_SERVICE_ROLE_KEY.';
-      } else if (!data?.oauth_configured) {
-        ttOauthNote.textContent = 'Add TIKTOK_CLIENT_KEY & TIKTOK_CLIENT_SECRET to Vercel Environment Variables to enable OAuth.';
-      } else {
-        ttOauthNote.textContent = 'TikTok OAuth ready · Redirect URI: /api/tiktok/callback';
-      }
+      ttOauthNote.textContent = data?.supabase_configured
+        ? 'No OAuth needed · public stats save straight to Supabase.'
+        : 'No OAuth needed · enter your @handle on localhost:8080 to sync.';
     }
 
     if (!data || !data.connected || !data.connection) {
@@ -1912,28 +1908,66 @@
     }
   }
 
-  ttSyncBtn?.addEventListener('click', async () => {
-    ttSyncBtn.disabled = true;
-    ttSyncBtn.textContent = 'Syncing...';
+  const ttPublicHandle = document.getElementById('ttPublicHandle');
+  const ttPublicSyncBtn = document.getElementById('ttPublicSyncBtn');
+
+  async function syncPublicHandle(rawHandle) {
+    const handle = String(rawHandle || '').trim();
+    if (!handle) {
+      if (ttStatusBanner) {
+        ttStatusBanner.textContent = 'Enter your TikTok @handle first.';
+        ttStatusBanner.classList.remove('hidden');
+      }
+      ttPublicHandle?.focus();
+      return;
+    }
+    ttStatusBanner?.classList.add('hidden');
+    if (ttPublicSyncBtn) {
+      ttPublicSyncBtn.disabled = true;
+      ttPublicSyncBtn.textContent = 'Syncing...';
+    }
+    if (ttSyncBtn) {
+      ttSyncBtn.disabled = true;
+      ttSyncBtn.textContent = 'Syncing...';
+    }
     try {
-      const resp = await fetch('/api/tiktok/analytics', { method: 'POST' });
+      const resp = await fetch('/api/tiktok/public', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ handle }),
+      });
       const data = await resp.json();
       if (!resp.ok) {
         if (ttStatusBanner) {
-          ttStatusBanner.textContent = data.error || 'Sync failed.';
+          ttStatusBanner.textContent = data.error || 'Could not sync public TikTok stats.';
           ttStatusBanner.classList.remove('hidden');
         }
         return;
       }
-      ttStatusBanner?.classList.add('hidden');
       renderTikTokAnalytics(data);
-      showToast('Synced latest TikTok stats');
+      showToast(`Synced ${data.videos?.length || 0} public TikTok videos!`);
     } catch {
-      showToast('Could not sync TikTok stats');
+      if (ttStatusBanner) {
+        ttStatusBanner.textContent = 'Public TikTok sync runs on your local server (http://localhost:8080).';
+        ttStatusBanner.classList.remove('hidden');
+      }
     } finally {
-      ttSyncBtn.disabled = false;
-      ttSyncBtn.textContent = 'Sync now';
+      if (ttPublicSyncBtn) {
+        ttPublicSyncBtn.disabled = false;
+        ttPublicSyncBtn.textContent = 'Sync stats →';
+      }
+      if (ttSyncBtn) {
+        ttSyncBtn.disabled = false;
+        ttSyncBtn.textContent = 'Sync now';
+      }
     }
+  }
+
+  ttPublicSyncBtn?.addEventListener('click', () => syncPublicHandle(ttPublicHandle?.value || creatorProfile?.tiktok_handle || ''));
+
+  ttSyncBtn?.addEventListener('click', () => {
+    const handle = tiktokAnalytics?.connection?.username || creatorProfile?.tiktok_handle || ttPublicHandle?.value || '';
+    syncPublicHandle(handle);
   });
 
   ttDisconnectBtn?.addEventListener('click', async () => {
