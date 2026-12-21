@@ -1774,6 +1774,7 @@
         // ignore
       }
       updateProfileButton(creatorProfile);
+      if (ttPublicHandle) ttPublicHandle.value = creatorProfile.tiktok_handle || '';
       if (scriptAudience && !scriptAudience.value && creatorProfile.audience) {
         scriptAudience.value = creatorProfile.audience;
       }
@@ -1783,6 +1784,12 @@
           ? `Saved ${creatorProfile.tiktok_handle} to Supabase`
           : `Saved ${creatorProfile.tiktok_handle}`
       );
+      // Auto-sync Analytics to match the onboarding account
+      const wanted = normalizeHandle(creatorProfile.tiktok_handle);
+      const current = normalizeHandle(tiktokAnalytics?.connection?.username);
+      if (wanted && wanted !== current) {
+        syncPublicHandle(creatorProfile.tiktok_handle);
+      }
     } catch {
       creatorProfile = payload;
       try {
@@ -1813,10 +1820,24 @@
     }).catch(() => {});
   });
 
+  function normalizeHandle(raw) {
+    return String(raw || '')
+      .trim()
+      .replace(/^https?:\/\/(www\.)?tiktok\.com\/@?/i, '')
+      .split(/[/?#]/)[0]
+      .replace(/^@+/, '')
+      .toLowerCase();
+  }
+
   function renderTikTokAnalytics(data) {
     tiktokAnalytics = data && data.connected ? data : null;
+    if (ttPublicHandle && creatorProfile?.tiktok_handle && !ttPublicHandle.value) {
+      ttPublicHandle.value = creatorProfile.tiktok_handle;
+    }
     if (ttOauthNote) {
-      ttOauthNote.textContent = data?.supabase_configured
+      ttOauthNote.textContent = creatorProfile?.tiktok_handle
+        ? `Using onboarding account ${creatorProfile.tiktok_handle} · edit in onboarding to switch.`
+        : data?.supabase_configured
         ? 'No OAuth needed · public stats save straight to Supabase.'
         : 'No OAuth needed · enter your @handle on localhost:8080 to sync.';
     }
@@ -1923,12 +1944,25 @@
     }
   }
 
+  let autoSyncInFlight = false;
   async function loadTikTokAnalytics() {
     try {
       const resp = await fetch('/api/tiktok/analytics', { cache: 'no-store' });
       if (!resp.ok) return;
       const data = await resp.json();
       renderTikTokAnalytics(data);
+
+      // Automatically sync Analytics to the onboarding TikTok @handle if empty or changed
+      const wanted = normalizeHandle(creatorProfile?.tiktok_handle);
+      const current = normalizeHandle(data?.connection?.username);
+      if (wanted && wanted !== current && !autoSyncInFlight) {
+        autoSyncInFlight = true;
+        try {
+          await syncPublicHandle(creatorProfile.tiktok_handle);
+        } finally {
+          autoSyncInFlight = false;
+        }
+      }
     } catch {
       // ignore offline
     }
@@ -2028,8 +2062,7 @@
   updateEditorStats();
   renderHistory();
   checkApiStatus();
-  loadProfile();
   loadServerHistory();
-  loadTikTokAnalytics();
   handleTikTokQueryParams();
+  loadProfile().then(() => loadTikTokAnalytics());
 })();
