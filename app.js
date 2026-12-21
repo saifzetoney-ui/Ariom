@@ -1130,13 +1130,13 @@
     if (!file) {
       vaSelectedFile = null;
       if (vaFileInput) vaFileInput.value = '';
-      if (vaFileLabel) vaFileLabel.textContent = 'Or click / drop a local video file (.mp4, .mov, .webm · up to 40 MB)';
+      if (vaFileLabel) vaFileLabel.textContent = 'Or click / drop a local video file (.mp4, .mov, .webm · up to 500 MB)';
       vaDropzone?.classList.remove('has-file');
       vaClearBtn?.classList.add('hidden');
       return;
     }
-    if (file.size > 40 * 1024 * 1024) {
-      showVaError('Video file must be 40 MB or smaller.');
+    if (file.size > 500 * 1024 * 1024) {
+      showVaError('Video file must be 500 MB or smaller.');
       return;
     }
     showVaError('');
