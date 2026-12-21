@@ -1,20 +1,20 @@
-"""Ariom Desktop Launcher — opens Ariom in a native Windows window via pywebview."""
+"""Ariom Desktop Launcher — opens Ariom in a standalone Edge/Chrome app window."""
 
 from __future__ import annotations
 
 import os
+import shutil
 import socket
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.request
+import webbrowser
 from functools import partial
 from http.server import ThreadingHTTPServer
-
-# Force .NET Framework runtime so System.Windows.Forms loads cleanly in PyInstaller builds
-os.environ.setdefault("PYTHONNET_RUNTIME", "netfx")
-
-import webview
+from pathlib import Path
 
 import server as ariom_server
 
@@ -39,6 +39,21 @@ def wait_for_server(url: str, timeout: float = 5.0) -> None:
             time.sleep(0.1)
 
 
+def find_app_browser() -> str | None:
+    candidates = [
+        shutil.which("msedge"),
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+        shutil.which("chrome"),
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+    ]
+    for path in candidates:
+        if path and Path(path).is_file():
+            return path
+    return None
+
+
 def main() -> None:
     if len(sys.argv) >= 2 and sys.argv[1] == "--run-ytdlp":
         import yt_dlp
@@ -56,16 +71,28 @@ def main() -> None:
     base_url = f"http://127.0.0.1:{port}"
     wait_for_server(f"{base_url}/api/status")
 
+    browser = find_app_browser()
     try:
-        webview.create_window(
-            "Ariom — AI Social Media Studio",
-            base_url,
-            width=1280,
-            height=860,
-            min_size=(900, 640),
-            background_color="#ffffff",
-        )
-        webview.start()
+        if browser:
+            profile_dir = os.path.join(tempfile.gettempdir(), "ariom_desktop_profile")
+            os.makedirs(profile_dir, exist_ok=True)
+            proc = subprocess.Popen(
+                [
+                    browser,
+                    f"--app={base_url}",
+                    "--window-size=1280,860",
+                    f"--user-data-dir={profile_dir}",
+                    "--no-first-run",
+                    "--no-default-browser-check",
+                ]
+            )
+            proc.wait()
+        else:
+            webbrowser.open(base_url)
+            while True:
+                time.sleep(1)
+    except KeyboardInterrupt:
+        pass
     finally:
         httpd.shutdown()
         httpd.server_close()
