@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import socket
 import sys
 import threading
@@ -9,6 +10,9 @@ import time
 import urllib.request
 from functools import partial
 from http.server import ThreadingHTTPServer
+
+# Force .NET Framework runtime so System.Windows.Forms loads cleanly in PyInstaller builds
+os.environ.setdefault("PYTHONNET_RUNTIME", "netfx")
 
 import webview
 
