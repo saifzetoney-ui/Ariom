@@ -1115,23 +1115,26 @@
   const bridgeUrlInput = document.getElementById('bridgeUrlInput');
   const bridgeSaveBtn = document.getElementById('bridgeSaveBtn');
   const dlBrowserCookies = document.getElementById('dlBrowserCookies');
+  const ttBrowserCookies = document.getElementById('ttBrowserCookies');
 
-  if (dlBrowserCookies) {
-    dlBrowserCookies.value = getCookieBrowser();
-    dlBrowserCookies.addEventListener('change', () => {
+  function bindCookieSelect(sel) {
+    if (!sel) return;
+    sel.value = getCookieBrowser();
+    sel.addEventListener('change', () => {
+      const val = sel.value;
       try {
-        if (dlBrowserCookies.value) localStorage.setItem(COOKIE_BROWSER_KEY, dlBrowserCookies.value);
+        if (val) localStorage.setItem(COOKIE_BROWSER_KEY, val);
         else localStorage.removeItem(COOKIE_BROWSER_KEY);
       } catch {
         // ignore
       }
-      showToast(
-        dlBrowserCookies.value
-          ? `Using ${dlBrowserCookies.value} cookies for yt-dlp`
-          : 'Browser cookies disabled'
-      );
+      if (dlBrowserCookies && dlBrowserCookies !== sel) dlBrowserCookies.value = val;
+      if (ttBrowserCookies && ttBrowserCookies !== sel) ttBrowserCookies.value = val;
+      showToast(val ? `Using ${val} cookies` : 'Browser cookies disabled');
     });
   }
+  bindCookieSelect(dlBrowserCookies);
+  bindCookieSelect(ttBrowserCookies);
 
   if (bridgeConfigWrap && !IS_LOCAL_HOST) {
     bridgeConfigWrap.classList.remove('hidden');
